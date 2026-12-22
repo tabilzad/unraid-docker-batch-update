@@ -10,7 +10,7 @@ Unraid's Docker page has **Update All**, or you can update containers one at a t
 - Views for **updates available**, **all** and **running** containers, plus a filter by name or image
 - Checkboxes with select all, and shift-click to pick a range
 - Shows the current and new image digests
-- **Check for Updates** button, which runs the stock Unraid update check and says what it found, including when it could not reach the internet. The check runs on the server: it carries on if you reload or leave the page, and every open Batch Update tab shows it until it ends, the scheduled check included
+- **Check for Updates** button, which runs the stock Unraid update check and says what it found, including when it could not reach the internet. The check runs on the server: it carries on if you reload or leave the page, and every open Batch Update tab shows it until it ends, the scheduled check included. While it runs, a banner says how long it has taken so far and what to expect
 - The **All** view lets you force-update containers that are already up to date. Picks stay picked when you switch views or filter
 - The confirmation step lists the run order; drag a row or use the arrows to change it for that run. It marks forced updates and says how many running containers will be restarted
 - While the run executes, each row shows queued, updating, updated or not updated, and a summary reports the outcome at the end, including any container that did not start again or no longer exists

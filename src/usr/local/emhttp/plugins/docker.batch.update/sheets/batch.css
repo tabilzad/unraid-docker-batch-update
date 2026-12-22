@@ -306,6 +306,7 @@
 
 .dbu-result[data-tone="warn"] { border-left-color: var(--dbu-warn); }
 .dbu-result[data-tone="bad"] { border-left-color: var(--dbu-bad); }
+.dbu-result[data-tone="info"] { border-left-color: var(--dbu-info); }
 
 .dbu-result-icon {
   margin-top: 2px;
@@ -315,6 +316,14 @@
 
 .dbu-result[data-tone="warn"] .dbu-result-icon { color: var(--dbu-warn); }
 .dbu-result[data-tone="bad"] .dbu-result-icon { color: var(--dbu-bad); }
+.dbu-result[data-tone="info"] .dbu-result-icon { color: var(--dbu-info); }
+
+/* Time a running update check has taken: digits of even width, so it does not jitter. */
+.dbu-elapsed {
+  font-weight: 400;
+  color: var(--dbu-muted);
+  font-variant-numeric: tabular-nums;
+}
 
 .dbu-result-body {
   flex: 1 1 auto;
