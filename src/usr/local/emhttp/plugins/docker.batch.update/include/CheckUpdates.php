@@ -10,13 +10,14 @@
  *               container unknown. null when the stock code did not say.
  *   changed     whether the update status file was rewritten, that is
  *               whether any registry was asked.
- *   checked_at  modification time of the update status file afterwards.
+ *   checked_at  time of the last check afterwards (see LastCheck.php).
  *
  * POST only: the check changes the stock update status, and the webGUI
  * checks the CSRF token of every POST.
  */
 $docroot ??= ($_SERVER['DOCUMENT_ROOT'] ?: '/usr/local/emhttp');
 require_once "$docroot/plugins/dynamix.docker.manager/include/DockerClient.php";
+require_once "$docroot/plugins/docker.batch.update/include/LastCheck.php";
 
 header('Content-Type: application/json');
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
@@ -25,13 +26,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
   die(json_encode(['error' => 'POST only']));
 }
 
-function dbuStatusTime($file) {
-  clearstatcache(true, $file);
-  return is_file($file) ? (int)@filemtime($file) : 0;
-}
-
 $statusFile = $dockerManPaths['update-status'];
-$before = dbuStatusTime($statusFile);
+$before = dbu_status_mtime($statusFile);
 
 // The stock endpoint runs in this script's scope, so the connectivity verdict
 // it computes ($ncsi, in every release from 7.0 on) can be read back. Should a
@@ -41,9 +37,9 @@ ob_start();
 require "$docroot/plugins/dynamix.docker.manager/include/DockerUpdate.php";
 ob_end_clean();
 
-$after = dbuStatusTime($statusFile);
+$after = dbu_status_mtime($statusFile);
 echo json_encode([
   'online'     => $ncsi === null ? null : (bool)$ncsi,
   'changed'    => $after !== $before,
-  'checked_at' => $after,
+  'checked_at' => dbu_last_check($statusFile)[0],
 ]);

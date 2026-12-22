@@ -21,12 +21,14 @@ var dbu = {
   query: '',
   rawQuery: '',
   checkedAt: 0,          // unix time of the last stock update check, 0 = never
+  statusMtime: 0,        // unix time the stock update status file was last written
   serverNow: 0,          // server clock when the list was loaded
   loadedAt: 0,           // browser clock when the list was loaded
   loadSeq: 0,            // last list request issued
   appliedSeq: 0,         // last list response applied
   loadIssuedAt: 0,       // browser clock when the last list request went out
-  busy: false,           // the stock updater is running (ours or someone else's)
+  busy: null,            // the stock updater is running (ours or someone else's); null = not known yet
+  busyCheckedBefore: null, // "Last check" when an update from elsewhere was seen starting
   busyTimer: null,
   checking: false,       // update check in flight: true (ours) or 'stock' (Containers tab)
   starting: false,       // run confirmed, pre-flight checks still in flight
@@ -94,6 +96,7 @@ var dbu = {
         dbu.byName = {};
         dbu.containers.forEach(function(ct) { dbu.byName[ct.name] = ct; });
         dbu.checkedAt = data.checked_at || 0;
+        dbu.statusMtime = data.status_mtime || 0;
         dbu.serverNow = data.now || Math.floor(Date.now() / 1000);
         dbu.loadedAt = Date.now();
         if (dbu.notice && dbu.notice.kind == 'load') dbu.notice = null;
@@ -116,7 +119,7 @@ var dbu = {
   // Nothing new may start while an update runs (ours or the stock one), while
   // a run is being started, or while an update check runs.
   locked: function() {
-    return !!dbu.run || dbu.starting || dbu.busy || !!dbu.checking;
+    return !!(dbu.run || dbu.starting || dbu.busy || dbu.checking);
   },
 
   availableNames: function() {
@@ -446,7 +449,16 @@ var dbu = {
       }
       var was = dbu.busy;
       dbu.busy = busy;
-      if (was && !busy) dbu.load(); else if (was !== busy) dbu.render();
+      // An update seen starting here (the watch said idle before) is noted
+      // when it ends, like our own runs, so it does not move "Last check".
+      if (was === false && busy) dbu.busyCheckedBefore = dbu.checkedAt;
+      if (was && !busy) {
+        var before = dbu.busyCheckedBefore;
+        dbu.busyCheckedBefore = null;
+        dbu.load(function(ok) { if (ok && before !== null) dbu.noteUpdate(before); });
+      } else if (was !== busy) {
+        dbu.render();
+      }
       dbu.busyTimer = setTimeout(dbu.watchBusy, busy ? 5000 : 15000);
     });
   },
@@ -558,7 +570,8 @@ var dbu = {
         });
         dbu.result = null;
         dbu.renderResult();
-        dbu.run = {names: names, before: before, status: status, timer: null, inFlight: false, fails: 0, lost: false};
+        dbu.run = {names: names, before: before, status: status, timer: null, inFlight: false, fails: 0, lost: false,
+          checkedBefore: dbu.checkedAt};
         dbu.render();
         // Same call as the stock "Update All" button: update_container takes a
         // '*' separated, URI-encoded list and processes it sequentially.
@@ -649,7 +662,7 @@ var dbu = {
       dbu.result = {status: r.status, updated: updated, failed: failed};
       dbu.selected = {};
       dbu.renderResult();
-      dbu.load();
+      dbu.load(function(ok) { if (ok) dbu.noteUpdate(r.checkedBefore); });
       dbu.watchBusy();
       if (typeof loadlist === 'function') loadlist();
     });
@@ -662,9 +675,24 @@ var dbu = {
     if (!r) return;
     clearTimeout(r.timer);
     dbu.run = null;
+    dbu.busy = null;
     dbu.render();
     dbu.load();
     dbu.watchBusy();
+  },
+
+  // Every update rewrites the stock update status file, whose age is what
+  // "Last check" shows. After an update run the server is told that this
+  // rewrite was an update and when the last check before it ran, so "Last
+  // check" keeps that time (see include/LastCheck.php).
+  noteUpdate: function(checkedBefore) {
+    if (!dbu.statusMtime || dbu.checkedAt === checkedBefore) return;
+    $.post(dbu.base + '/include/LastCheckNote.php', {mtime: dbu.statusMtime, checked_at: checkedBefore}, null, 'json').done(function(res) {
+      if (res && res.ok && dbu.checkedAt !== checkedBefore) {
+        dbu.checkedAt = checkedBefore;
+        dbu.render();
+      }
+    });
   }
 };
 

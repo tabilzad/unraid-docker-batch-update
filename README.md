@@ -58,6 +58,8 @@ src/usr/local/emhttp/plugins/docker.batch.update/
   DockerBatchUpdate.page              the "Batch Update" tab (Menu="Docker:2")
   include/ContainerList.php           JSON list of containers + update state
   include/CheckUpdates.php            runs the stock update check and reports whether it reached the internet
+  include/LastCheck.php               when the update check last ran (an update run is not a check)
+  include/LastCheckNote.php           records, after an update run, that it was not a check
   javascript/batch.js                 UI logic
   sheets/batch.css                    styles
   images/docker.batch.update.png      plugin icon

@@ -11,6 +11,7 @@
 $docroot ??= ($_SERVER['DOCUMENT_ROOT'] ?: '/usr/local/emhttp');
 require_once "$docroot/webGui/include/Helpers.php";
 require_once "$docroot/plugins/dynamix.docker.manager/include/DockerClient.php";
+require_once "$docroot/plugins/docker.batch.update/include/LastCheck.php";
 
 header('Content-Type: application/json');
 
@@ -86,17 +87,19 @@ foreach ($containers as $ct) {
   ];
 }
 
+// When the stock update check last ran (0 = never), and the modification time
+// of its status file, which the page needs to note an update run (see
+// LastCheck.php). 'now' lets the page show a relative time without depending
+// on the browser clock.
+[$checked, $statusMtime] = dbu_last_check($dockerManPaths['update-status']);
+
 // Never emit a half-written body: on an encoding problem (e.g. a stray byte in
 // a container label) report it as an error instead of an empty response.
-// When the stock update check last ran: the status file is rewritten by every
-// check. 0 means it has never run. 'now' lets the page show a relative time
-// without depending on the browser clock.
-$checked = is_file($dockerManPaths['update-status']) ? (int)@filemtime($dockerManPaths['update-status']) : 0;
-
 $json = json_encode([
-  'containers' => $list,
-  'checked_at' => $checked,
-  'now'        => time(),
+  'containers'   => $list,
+  'checked_at'   => $checked,
+  'status_mtime' => $statusMtime,
+  'now'          => time(),
 ], JSON_INVALID_UTF8_SUBSTITUTE);
 if ($json === false) {
   http_response_code(500);
