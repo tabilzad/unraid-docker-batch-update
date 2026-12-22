@@ -8,7 +8,9 @@
 // enables every input[type=button] on the page), openDocker(), and the stock
 // update_container script (pull, stop, remove, recreate, per container, with
 // failures on request). It models the stock behaviour as read from
-// unraid/webgui 7.3; when that behaviour changes, this file has to follow.
+// unraid/webgui 7.3, and on request (server.taskQueue) the 7.4 task queue that
+// openDocker goes through there. When that behaviour changes, this file has
+// to follow.
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -54,7 +56,7 @@ class FakeServer {
     this.createFail = opts.createFail || {};
     this.startFail = opts.startFail || {};
     this.newUpdates = opts.newUpdates || {}; // name -> true: a check finds an update
-    this.taskQueue = !!opts.taskQueue;       // emulate 7.4 TaskCommand.php
+    this.taskQueue = !!opts.taskQueue;       // emulate the 7.4 task queue (TaskCommand.php, createTask)
     this.tasks = [];
     this.proc = null;
     this.fail = {};                          // url substring -> remaining failures
@@ -76,7 +78,25 @@ class FakeServer {
   }
   busy() {
     if (this.proc) return true;
-    return this.tasks.some(t => t.type === 'docker' && (t.status === 'queued' || t.status === 'running'));
+    return this.tasks.some(t => t.type === 'docker' && /^(queued|running|aborting)$/.test(t.status));
+  }
+  // 7.4 task queue: at most one running task per type, the rest wait in order.
+  // An update_container task runs the emulated script; any other docker task
+  // just takes t.ms and has no update_container process for pgrep to see.
+  createTask(t) {
+    t = Object.assign({id: 't' + (this.idSeq++), type: 'docker', status: 'queued'}, t);
+    this.tasks.push(t);
+    this.advance();
+    return t;
+  }
+  advance() {
+    if (this.tasks.some(t => t.status === 'running' || t.status === 'aborting')) return;
+    const t = this.tasks.find(t => t.status === 'queued');
+    if (!t) return;
+    t.status = 'running';
+    const end = () => { t.status = 'done'; if (t.onDone) t.onDone(); this.advance(); };
+    if (/^update_container /.test(t.cmd)) this.startUpdate(decodeURIComponent(t.cmd.replace(/^update_container /, '')).split('*'), end);
+    else this.h.window.setTimeout(end, t.ms || 5000);
   }
   listJson(params) {
     const st = this.statusMtime;
@@ -108,14 +128,19 @@ class FakeServer {
       this.containers.forEach(c => { if (c.manager === 'dockerman') c.state = 'unknown'; });
     }
   }
-  startUpdate(names) {
+  startUpdate(names, onEnd) {
     const self = this;
     const queue = names.slice();
-    const proc = this.proc = {names: names.slice(), queue, current: undefined, pid: String(4000 + this.idSeq++)};
+    const proc = this.proc = {names: names.slice(), queue, current: undefined, onEnd, pid: String(4000 + this.idSeq++)};
     const T = this.h.window;
     function next() {
       const n = proc.current = queue.shift();
-      if (n === undefined) { self.proc = null; self.procEnded = true; self.onProcEnd && self.onProcEnd(); return; }
+      if (n === undefined) {
+        self.proc = null; self.procEnded = true;
+        if (proc.onEnd) proc.onEnd();
+        if (self.onProcEnd) self.onProcEnd();
+        return;
+      }
       const c = self.containers.find(x => x.name === n);
       if (!c) return T.setTimeout(next, 10);
       T.setTimeout(function() {
@@ -151,7 +176,7 @@ class FakeServer {
     const p = this.proc;
     if (!p) return;
     this.proc = null;
-    this.startUpdate([p.current].concat(p.queue).filter(n => n !== undefined));
+    this.startUpdate([p.current].concat(p.queue).filter(n => n !== undefined), p.onEnd);
     this.proc.pid = p.pid;
   }
   handle(req, respond) {
@@ -201,7 +226,17 @@ class FakeServer {
     }
     if (p.endsWith('/plugins/dynamix/include/TaskCommand.php')) {
       if (!this.taskQueue) return delay(this.latency, () => respond(404, 'Not Found'));
-      return delay(this.latency, () => respond(200, JSON.stringify(this.tasks)));
+      const action = form.get('action') || u.searchParams.get('action');
+      if (action === 'list') return delay(this.latency, () => respond(200, JSON.stringify(this.tasks)));
+      if (action === 'create' && req.type === 'POST') {
+        if (this.onCreateTask) this.onCreateTask();
+        // the tray calls func in the tab that created the task, once it is done
+        const t = this.createTask({type: form.get('type'), cmd: decodeURIComponent(form.get('cmd')), func: form.get('func'), onDone: () => {
+          if (h.windowClosed && t.func && h.window[t.func]) h.window.setTimeout(() => h.window[t.func](''), 250);
+        }});
+        return delay(this.latency, () => respond(200, JSON.stringify({id: t.id, status: t.status})));
+      }
+      return delay(this.latency, () => respond(404, 'Not Found'));
     }
     return delay(this.latency, () => respond(404, 'Not Found'));
   }
@@ -218,7 +253,7 @@ async function create(opts) {
   });
   const window = dom.window;
   const clock = FakeTimers.withGlobal(window).install({now: prev ? prev.clock.now : Date.UTC(2026, 11, 22, 12, 0, 0), toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date']});
-  const h = {dom, window, document: window.document, clock};
+  const h = {dom, window, document: window.document, clock, windowClosed: opts.windowClosed !== false};
   h.nowSec = () => Math.floor(clock.now / 1000);
   const stored = Object.assign({}, opts.localStorage);
   if (prev) {
@@ -275,22 +310,16 @@ async function create(opts) {
     $.post('/plugins/dynamix.docker.manager/include/DockerUpdate.php', {}, function() { window.loadlist(); });
   };
   h.openDockerCalls = [];
+  if (server.taskQueue) {
+    // 7.4 (HeadInlineJS.php): openDocker creates a task in the queue
+    window.createTask = function(type, cmd, title, plg, func) {
+      $.post('/plugins/dynamix/include/TaskCommand.php', {action: 'create', type, cmd: encodeURIComponent(cmd),
+        title: encodeURIComponent(title), plg: plg || '', func: func || ''}, null, 'json');
+    };
+  }
   window.openDocker = function(cmd, title, plg, func) {
     h.openDockerCalls.push({cmd, title, plg, func});
-    if (server.taskQueue) {
-      // 7.4: queued behind a running docker task
-      const t = {id: 't' + h.openDockerCalls.length, type: 'docker', cmd, status: server.busy() ? 'queued' : 'running', func};
-      server.tasks.push(t);
-      const startIt = () => {
-        t.status = 'running';
-        const names = decodeURIComponent(cmd.replace(/^update_container /, '')).split('*');
-        server.startUpdate(names);
-        const prev = server.onProcEnd;
-        server.onProcEnd = function() { t.status = 'done'; server.onProcEnd = prev; if (opts.windowClosed !== false && window[func]) window.setTimeout(() => window[func](''), 250); };
-      };
-      if (t.status === 'running') startIt(); else server.startQueued = startIt;
-      return;
-    }
+    if (server.taskQueue) return window.createTask('docker', cmd, title, plg, func);
     $.post('/webGui/include/StartCommand.php', {cmd: cmd, start: 0}, function(pid) {
       if (pid == 0) { h.upgradeNotice = true; return; }
       window.swal({title: title, text: '<pre id="swaltext"></pre>', html: true});

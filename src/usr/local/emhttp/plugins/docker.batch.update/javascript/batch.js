@@ -32,6 +32,7 @@ var dbu = {
   busy: null,            // the stock updater is running (ours or someone else's); null = not known yet
   busyCheckedBefore: null, // "Last check" when an update from elsewhere was seen starting
   busyTimer: null,
+  noTaskQueue: false,    // createTask exists but TaskCommand.php does not answer (see checkTasks)
   checking: false,       // update check in flight: true (ours) or 'stock' (Containers tab)
   starting: false,       // run confirmed, pre-flight checks still in flight
   run: null,             // our run: {names, before, wasRunning, status, timer, inFlight, fails, lost, checkedBefore, resumed, seenBusy}
@@ -448,15 +449,41 @@ var dbu = {
 
   /* ------------------------------------------------------- stock updater */
 
-  // Asks the stock command runner whether update_container is running. With
-  // 'pid' set it only reports (pgrep), it never starts anything. Answers true
-  // or false, or null when the server did not give a usable answer: a failed
+  // Asks whether the stock updater is busy: is update_container running, and
+  // on Unraid 7.4, is a docker task waiting in the task queue. Answers true or
+  // false, or null when the server did not give a usable answer: a failed
   // request is not evidence that nothing is running.
   checkBusy: function(cb) {
+    var answers = [];
+    var take = function(a) {
+      answers.push(a);
+      if (answers.length < 2) return;
+      cb(answers.indexOf(true) >= 0 ? true : (answers.indexOf(null) >= 0 ? null : false));
+    };
+    // With 'pid' set the stock command runner only reports (pgrep), it never
+    // starts anything.
     $.post('/webGui/include/StartCommand.php', {cmd: 'update_container', pid: 1}, function(pid) {
       var p = String(pid == null ? '' : pid).trim();
-      cb(p === '' || p === '0' ? false : (/^\d+$/.test(p) ? true : null));
-    }).fail(function() { cb(null); });
+      take(p === '' || p === '0' ? false : (/^\d+$/.test(p) ? true : null));
+    }).fail(function() { take(null); });
+    dbu.checkTasks(take);
+  },
+
+  // Unraid 7.4 runs openDocker commands from a task queue (createTask), one
+  // docker task at a time. An update waiting behind another docker task has
+  // no process yet, so pgrep cannot see it; the queue's task list can. Answers
+  // whether a docker task is queued, running or being aborted; false where
+  // there is no queue; null when the list could not be read.
+  checkTasks: function(cb) {
+    if (typeof createTask !== 'function' || dbu.noTaskQueue) return cb(false);
+    $.ajax({url: '/plugins/dynamix/include/TaskCommand.php', data: {action: 'list'}, dataType: 'json', cache: false}).done(function(list) {
+      if (!$.isArray(list)) return cb(null);
+      cb(list.some(function(t) { return t && t.type == 'docker' && /^(queued|running|aborting)$/.test(t.status); }));
+    }).fail(function(xhr) {
+      // A createTask from somewhere else, without the queue behind it: pgrep alone.
+      if (xhr.status == 404) { dbu.noTaskQueue = true; return cb(false); }
+      cb(null);
+    });
   },
 
   // Keeps the Updater card honest when "Update All" or a single update was
