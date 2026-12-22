@@ -81,17 +81,22 @@ var dbu = {
       if (!data) {
         // Only the latest request reports a failure: an older one failing says
         // nothing about the list a newer one may already have brought.
-        if (seq === dbu.loadSeq) {
-          if (dbu.loaded) {
-            // Keep the list on screen and say that it may be out of date.
+        var report = seq === dbu.loadSeq;
+        if (report && dbu.loaded) {
+          // Keep the list on screen and say that it may be out of date, unless
+          // a failed update check is being reported: that matters more.
+          var n = dbu.notice;
+          if (!(n && n.kind == 'check' && n.tone == 'bad')) {
             dbu.notice = {kind: 'load', tone: 'bad', title: dbuText.refreshFailedTitle, text: dbuText.refreshFailed};
-            dbu.renderNotice();
-          } else {
-            dbu.loadFailed = true;
-            dbu.render();
           }
+        } else if (report) {
+          dbu.loadFailed = true;
         }
         if (cb) cb(false);
+        // Redraw everything, after the callback has settled its own state: a
+        // check, a run or a start that ended is not shown as still going just
+        // because the list that should follow it did not arrive.
+        if (report) dbu.render();
         return;
       }
       // Several loads can be in flight (busy watch, check, stock tab) and
