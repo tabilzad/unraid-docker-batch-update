@@ -166,6 +166,8 @@ var dbuText = {
   updateSelected: "_(Update Selected)_",
   confirmTitle: "_(Update selected containers?)_",
   confirmText: "_(They are updated one after another in this order. Drag a row or use the arrows to change it)_.",
+  confirmForced: "_(Marked containers have no known update: they are pulled and recreated anyway)_.",
+  confirmRunning: "_(Running now, stopped and started again by the update)_",
   confirmButton: "_(Yes, update them)_",
   cancel: "_(Cancel)_",
   moveUp: "_(Move up)_",

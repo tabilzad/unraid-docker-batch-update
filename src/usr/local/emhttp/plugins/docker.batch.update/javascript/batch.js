@@ -38,7 +38,7 @@ var dbu = {
   run: null,             // our run: {names, before, wasRunning, status, timer, inFlight, fails, lost, checkedBefore, resumed, seenBusy}
   result: null,          // last finished run: {status, updated, stopped, failed, missing}
   notice: null,          // {kind: 'check' | 'load', tone, title, text}
-  lastClick: null,       // index into visible() for shift-click ranges
+  lastClick: null,       // name of the row clicked last: one end of a shift-click range
   pollMs: 3000,
   lostAfter: 3,          // failed polls in a row before the page says it lost contact
   runKey: 'dbu-run',     // localStorage key of the run being followed
@@ -142,8 +142,8 @@ var dbu = {
     return dbu.containers.filter(function(ct) { return ct.updatable && ct.state == 'unknown'; }).length;
   },
 
-  // A container can be picked when the stock updater can handle it, and either
-  // it has an update available or the view allows force updates.
+  // A container can be picked in this view when the stock updater can handle
+  // it, and either it has an update available or the view allows force updates.
   selectable: function(ct) {
     return !!ct.updatable && (ct.state == 'available' || dbu.view != 'available');
   },
@@ -166,17 +166,20 @@ var dbu = {
   },
 
   // Page order, not click order, so updates follow the Docker page order.
+  // Picks the view or the search hides still count (the Selected card says how
+  // many are hidden), so switching views does not lose a forced pick.
   selectedNames: function() {
     return dbu.containers.filter(function(ct) {
-      return dbu.selected[ct.name] && dbu.selectable(ct);
+      return dbu.selected[ct.name] && ct.updatable;
     }).map(function(ct) { return ct.name; });
   },
 
-  // The selection is always a subset of what the current view allows.
+  // Drops picks of containers that are gone or that the stock updater can no
+  // longer handle.
   prune: function() {
     var keep = {};
     dbu.containers.forEach(function(ct) {
-      if (dbu.selected[ct.name] && dbu.selectable(ct)) keep[ct.name] = true;
+      if (dbu.selected[ct.name] && ct.updatable) keep[ct.name] = true;
     });
     dbu.selected = keep;
   },
@@ -185,25 +188,26 @@ var dbu = {
     if (view != 'all' && view != 'running') view = 'available';
     dbu.view = view;
     try { localStorage.setItem('dbu-view', view); } catch (e) {}
-    dbu.prune();
     dbu.lastClick = null;
     dbu.render();
   },
 
-  toggle: function(name, on, shift, idx) {
-    var rows = dbu.visible();
-    if (shift && dbu.lastClick !== null && dbu.lastClick !== idx) {
-      var a = Math.min(dbu.lastClick, idx), b = Math.max(dbu.lastClick, idx);
-      for (var i = a; i <= b; i++) {
-        var ct = rows[i];
-        if (ct && dbu.selectable(ct)) {
+  // A shift-click sets every row between the one clicked last and this one.
+  // The ends are names, not positions: the list can change in between.
+  toggle: function(name, on, shift) {
+    var names = dbu.visible().map(function(ct) { return ct.name; });
+    var a = names.indexOf(dbu.lastClick), b = names.indexOf(name);
+    if (shift && a >= 0 && b >= 0 && a != b) {
+      for (var i = Math.min(a, b); i <= Math.max(a, b); i++) {
+        var ct = dbu.byName[names[i]];
+        if (dbu.selectable(ct)) {
           if (on) dbu.selected[ct.name] = true; else delete dbu.selected[ct.name];
         }
       }
     } else {
       if (on) dbu.selected[name] = true; else delete dbu.selected[name];
     }
-    dbu.lastClick = idx;
+    dbu.lastClick = name;
     dbu.render();
   },
 
@@ -236,7 +240,7 @@ var dbu = {
       var on = sel && !!dbu.selected[ct.name];
       n++;
       html.push(
-        '<tr class="dbu-row' + (sel ? '' : ' dbu-disabled') + (on ? ' dbu-on' : '') + '" data-name="' + dbu.esc(ct.name) + '" data-i="' + (n - 1) + '">' +
+        '<tr class="dbu-row' + (sel ? '' : ' dbu-disabled') + (on ? ' dbu-on' : '') + '" data-name="' + dbu.esc(ct.name) + '">' +
         '<td class="dbu-check"><input type="checkbox" class="dbu-sel"' + (on ? ' checked' : '') + (sel && !dbu.run ? '' : ' disabled') + '></td>' +
         '<td class="dbu-order">' + n + '</td>' +
         '<td class="dbu-name">' + dbu.iconHtml(ct) + '<span class="dbu-name-text">' + dbu.esc(ct.name) + '</span>' +
@@ -554,18 +558,29 @@ var dbu = {
   update: function() {
     var names = dbu.selectedNames();
     if (!names.length || dbu.locked()) return;
+    // A pick with no known update is a forced update: say so on its row.
+    var forced = 0, running = 0;
     var items = names.map(function(n) {
+      var ct = dbu.byName[n];
+      var force = ct.state == 'current' || ct.state == 'unknown';
+      if (force) forced++;
+      if (ct.running) running++;
       return '<li data-name="' + dbu.esc(n) + '">' +
         '<i class="fa fa-bars dbu-grip"></i>' +
         '<span class="dbu-confirm-name">' + dbu.esc(n) + '</span>' +
+        (force ? '<span class="dbu-confirm-flag">' + dbu.esc(dbuText[ct.state]) + '</span>' : '') +
         '<span class="dbu-confirm-mv">' +
           '<a class="dbu-mv dbu-mv-up" title="' + dbu.esc(dbuText.moveUp) + '"><i class="fa fa-chevron-up"></i></a>' +
           '<a class="dbu-mv dbu-mv-down" title="' + dbu.esc(dbuText.moveDown) + '"><i class="fa fa-chevron-down"></i></a>' +
         '</span></li>';
     }).join('');
+    var notes = [];
+    if (forced) notes.push(dbuText.confirmForced);
+    if (running) notes.push(dbuText.confirmRunning + ': ' + running);
     swal({
       title: dbuText.confirmTitle,
-      text: '<div class="dbu-confirm-text">' + dbu.esc(dbuText.confirmText) + '</div><ol class="dbu-confirm">' + items + '</ol>',
+      text: '<div class="dbu-confirm-text">' + dbu.esc(dbuText.confirmText) + '</div><ol class="dbu-confirm">' + items + '</ol>' +
+        (notes.length ? '<div class="dbu-confirm-notes">' + notes.map(function(t) { return '<p>' + dbu.esc(t) + '</p>'; }).join('') + '</div>' : ''),
       type: 'warning', html: true, showCancelButton: true, closeOnConfirm: false,
       confirmButtonText: dbuText.confirmButton, cancelButtonText: dbuText.cancel
     }, function() {
@@ -840,13 +855,12 @@ $(function() {
   var list = $('#dbu-list');
 
   list.on('click', 'input.dbu-sel', function(e) {
-    var tr = $(this).closest('tr');
-    dbu.toggle(tr.attr('data-name'), this.checked, e.shiftKey, parseInt(tr.attr('data-i'), 10));
+    dbu.toggle($(this).closest('tr').attr('data-name'), this.checked, e.shiftKey);
   });
   list.on('click', 'tr.dbu-row:not(.dbu-disabled) td:not(.dbu-check)', function(e) {
     if (dbu.run) return;
-    var tr = $(this).closest('tr'), name = tr.attr('data-name');
-    dbu.toggle(name, !dbu.selected[name], e.shiftKey, parseInt(tr.attr('data-i'), 10));
+    var name = $(this).closest('tr').attr('data-name');
+    dbu.toggle(name, !dbu.selected[name], e.shiftKey);
   });
   // No text selection on shift-click ranges.
   list.on('mousedown', 'tr', function(e) { if (e.shiftKey) e.preventDefault(); });

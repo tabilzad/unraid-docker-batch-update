@@ -350,6 +350,10 @@ async function create(opts) {
   h.visible = sel => $(sel).length > 0 && !$(sel).hasClass('dbu-hidden') && !$(sel).closest('.dbu-hidden').length;
   h.click = sel => { $(sel).first().trigger('click'); };
   h.tickRow = name => { const cb = $('#dbu-list tr[data-name="' + name + '"] input.dbu-sel')[0]; cb.click(); };
+  h.shiftTickRow = name => {
+    const cb = $('#dbu-list tr[data-name="' + name + '"] input.dbu-sel')[0];
+    cb.dispatchEvent(new window.MouseEvent('click', {bubbles: true, cancelable: true, shiftKey: true}));
+  };
   h.req = part => server.requests.filter(r => r.url.indexOf(part) >= 0);
   return h;
 }

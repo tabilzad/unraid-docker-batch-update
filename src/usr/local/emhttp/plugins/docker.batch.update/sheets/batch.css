@@ -743,6 +743,29 @@ ol.dbu-confirm li.ui-sortable-helper {
   white-space: nowrap;
 }
 
+/* SweetAlert sits outside .dbu, so the theme variables do not reach it. */
+.dbu-confirm-flag {
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  font-size: 11px;
+  opacity: 0.75;
+  white-space: nowrap;
+}
+
+.dbu-confirm-notes {
+  max-width: 440px;
+  margin: 8px auto 0;
+  font-size: 12px;
+  text-align: left;
+  opacity: 0.85;
+}
+
+.dbu-confirm-notes p {
+  margin: 2px 0;
+}
+
 .dbu-confirm-mv {
   display: inline-flex;
   gap: 2px;
