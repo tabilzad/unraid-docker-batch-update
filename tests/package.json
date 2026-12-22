@@ -1,0 +1,13 @@
+{
+  "name": "docker-batch-update-tests",
+  "private": true,
+  "description": "Behaviour tests for the Batch Update page (jsdom, fake Unraid server)",
+  "scripts": {
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "@sinonjs/fake-timers": "^11.3.1",
+    "jquery": "^3.7.1",
+    "jsdom": "^24.1.3"
+  }
+}

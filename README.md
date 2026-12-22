@@ -10,10 +10,10 @@ Unraid's Docker page has **Update All**, or you can update containers one at a t
 - Views for **updates available**, **all** and **running** containers, plus a filter by name or image
 - Checkboxes with select all, and shift-click to pick a range
 - Shows the current and new image digests
-- **Check for Updates** button, which runs the stock Unraid update check
-- The **All** view lets you force-update containers that are already up to date
-- The confirmation step lists the run order; drag a row or use the arrows to change it for that run
-- While the run executes, each row shows queued, updating, updated or not updated, and a summary reports the outcome at the end
+- **Check for Updates** button, which runs the stock Unraid update check and says what it found, including when it could not reach the internet
+- The **All** view lets you force-update containers that are already up to date. Picks stay picked when you switch views or filter
+- The confirmation step lists the run order; drag a row or use the arrows to change it for that run. It marks forced updates and says how many running containers will be restarted
+- While the run executes, each row shows queued, updating, updated or not updated, and a summary reports the outcome at the end, including any container that did not start again or no longer exists
 - Greys out containers Unraid can't update itself (Docker Compose, containers without an Unraid template), and says why
 - Won't start if another container update is already running, and shows when one was started from the Containers tab
 
@@ -48,7 +48,7 @@ Requires Unraid 7.0 or newer. Tested on 7.3.2.
 ## Tips
 
 - Updates run in the order shown, which is the Docker Containers page order. To update a database before the apps that use it, move it up in the confirmation step for that run, or drag it higher on the Docker Containers page to change the order for good.
-- You can close the progress window. The update keeps going in the background, just like **Update All**, and the Batch Update tab keeps showing each container's progress until the run ends.
+- You can close the progress window, reload the page or leave it. The update keeps going in the background, just like **Update All**. Come back to the Batch Update tab in the same browser within six hours and it picks the run up again: each container's progress while it runs, the outcome once it has ended.
 
 ## Development
 
@@ -56,7 +56,10 @@ Requires Unraid 7.0 or newer. Tested on 7.3.2.
 plugin/docker.batch.update.plg        plugin installer (pluginURL points here)
 src/usr/local/emhttp/plugins/docker.batch.update/
   DockerBatchUpdate.page              the "Batch Update" tab (Menu="Docker:2")
-  include/ContainerList.php           read-only JSON list of containers + update state
+  include/ContainerList.php           JSON list of containers + update state
+  include/CheckUpdates.php            runs the stock update check and reports whether it reached the internet
+  include/LastCheck.php               when the update check last ran (an update run is not a check)
+  include/LastCheckNote.php           records, after an update run, that it was not a check
   javascript/batch.js                 UI logic
   sheets/batch.css                    styles
   images/docker.batch.update.png      plugin icon
@@ -67,7 +70,10 @@ plugins/docker.batch.update.xml       Community Applications plugin wrapper
 ca_profile.xml                        Community Applications maintainer profile
 build.sh                              builds archive/<name>-<version>-noarch-1.txz and stamps version + MD5 into the .plg
 dev-deploy.sh                         copies src/ into the running web UI for quick testing (RAM only)
+tests/                                page behaviour tests: the page and batch.js in jsdom against a fake Unraid server
 ```
+
+Tests: `cd tests && npm ci && npm test` (Node 20 or later). They load the real `.page` markup and `batch.js` into jsdom with fake timers. A scripted server stands in for the stock endpoints, the Containers tab and `update_container`, modelled on webGUI 7.3, plus the 7.4 task queue. CI runs them on every push.
 
 Quick test on an Unraid box: `./dev-deploy.sh`, then reload the Docker page. Undo with `./dev-deploy.sh --remove`. This is only for a copy deployed by the script: if the plugin was installed from the Plugins page, remove it there (or with `plugin remove docker.batch.update.plg`). The script refuses to run while a real install is present.
 

@@ -31,7 +31,7 @@ if (!in_array($dbuTheme, ['black', 'white', 'azure', 'gray'], true)) $dbuTheme =
       <p class="dbu-desc">_(Tick the containers you want to update. They are updated one after another with Unraid's own update routine, in the order shown, and you can change that order in the confirmation step)_.</p>
     </div>
     <div class="dbu-toolbar">
-      <input type="button" id="dbu-check" value="_(Check for Updates)_">
+      <button type="button" id="dbu-check">_(Check for Updates)_</button>
     </div>
   </div>
 
@@ -51,22 +51,23 @@ if (!in_array($dbuTheme, ['black', 'white', 'azure', 'gray'], true)) $dbuTheme =
       <div class="dbu-card-value">&ndash;</div>
       <div class="dbu-card-sub"></div>
     </div>
-    <div class="dbu-card" id="dbu-card-updater" data-tone="neutral">
+    <div class="dbu-card" id="dbu-card-updater" data-tone="neutral" aria-live="polite">
       <div class="dbu-card-label">_(Updater)_</div>
       <div class="dbu-card-value">&ndash;</div>
       <div class="dbu-card-sub"></div>
     </div>
   </div>
 
-  <div id="dbu-result" class="dbu-result dbu-hidden"></div>
+  <div id="dbu-notice" class="dbu-result dbu-hidden" role="status"></div>
+  <div id="dbu-result" class="dbu-result dbu-hidden" role="status"></div>
 
   <div class="dbu-filters">
-    <div class="dbu-chips" role="group">
+    <div class="dbu-chips" role="group" aria-label="_(View)_">
       <button type="button" class="dbu-chip" data-view="available" aria-pressed="false">_(Updates available)_ <span class="dbu-chip-n"></span></button>
       <button type="button" class="dbu-chip" data-view="all" aria-pressed="false">_(All)_ <span class="dbu-chip-n"></span></button>
       <button type="button" class="dbu-chip" data-view="running" aria-pressed="false">_(Running)_ <span class="dbu-chip-n"></span></button>
     </div>
-    <label class="dbu-search"><i class="fa fa-search"></i><input type="search" id="dbu-search" placeholder="_(Filter by name or image)_" autocomplete="off" spellcheck="false"></label>
+    <label class="dbu-search"><i class="fa fa-search"></i><input type="search" id="dbu-search" placeholder="_(Filter by name or image)_" aria-label="_(Filter by name or image)_" autocomplete="off" spellcheck="false"></label>
   </div>
 
   <div class="TableContainer--no-min-width" id="dbu-tablewrap">
@@ -90,8 +91,9 @@ if (!in_array($dbuTheme, ['black', 'white', 'azure', 'gray'], true)) $dbuTheme =
   <div class="dbu-actions">
     <div class="dbu-actions-info" id="dbu-summary"></div>
     <div class="dbu-actions-buttons">
-      <a id="dbu-clear" class="dbu-link dbu-hidden">_(Clear selection)_</a>
-      <input type="button" id="dbu-update" value="_(Update Selected)_" disabled>
+      <a href="#" role="button" id="dbu-stoptrack" class="dbu-link dbu-hidden">_(Stop tracking)_</a>
+      <a href="#" role="button" id="dbu-clear" class="dbu-link dbu-hidden">_(Clear selection)_</a>
+      <button type="button" id="dbu-update" disabled>_(Update Selected)_</button>
     </div>
   </div>
 </div>
@@ -106,6 +108,7 @@ var dbuText = {
   running: "_(Started)_",
   stopped: "_(Stopped)_",
   paused: "_(Paused)_",
+  removed: "_(Removed)_",
   autostart: "_(Autostart)_",
   reasons: {
     compose: "_(Managed by Docker Compose)_",
@@ -115,6 +118,8 @@ var dbuText = {
   queued: "_(Queued)_",
   updating: "_(Updating)_",
   done: "_(Updated)_",
+  doneStopped: "_(Updated, not running)_",
+  missing: "_(Missing)_",
   notUpdated: "_(Not updated)_",
   none: "_(Everything is up to date)_",
   noneHint: "_(Switch to All to force-update a container that is already current)_",
@@ -130,12 +135,32 @@ var dbuText = {
   runCheck: "_(Run a check to find updates)_",
   justNow: "_(just now)_",
   minAgo: "_(min ago)_",
+  hourAgo: "_(hour ago)_",
   hoursAgo: "_(hours ago)_",
+  dayAgo: "_(day ago)_",
   daysAgo: "_(days ago)_",
   stale: "_(older than a day)_",
   runningState: "_(Running)_",
   idle: "_(Idle)_",
   checking: "_(Checking)_",
+  checkButton: "_(Check for Updates)_",
+  notCheckedLower: "_(not checked)_",
+  neverTitle: "_(No update check has run yet)_",
+  neverMsg: "_(Run Check for Updates to see which containers have an update)_.",
+  unknownTitle: "_(Update status unknown)_",
+  unknownMsg: "_(The last check could not read the registry of these containers: there was no internet access at the time, the registry is private, or the image was built locally. Run Check for Updates again, or switch to All to see them)_.",
+  updatesAvailable: "_(Updates available)_",
+  newSinceCheck: "_(New since the last check)_",
+  checkDoneTitle: "_(Update check finished)_",
+  checkOfflineTitle: "_(The update check could not reach the internet)_",
+  checkOffline: "_(No registry was asked, so the update status of every container is now unknown. Check the network and DNS settings of the server, then run the check again)_.",
+  checkNoopTitle: "_(The update check did not refresh any update status)_",
+  checkNoop: "_(Look in the system log for errors, then run the check again)_.",
+  checkFailedTitle: "_(The update check failed)_",
+  checkFailed: "_(The server did not answer. Run the check again)_.",
+  refreshFailedTitle: "_(Could not refresh the container list)_",
+  refreshFailed: "_(The list below is the one loaded before and may be out of date)_.",
+  checkStock: "_(started from the Containers tab)_",
   startedElsewhere: "_(started from another tab or page)_",
   doneCount: "_(done)_",
   selected: "_(selected)_",
@@ -143,17 +168,27 @@ var dbuText = {
   updateSelected: "_(Update Selected)_",
   confirmTitle: "_(Update selected containers?)_",
   confirmText: "_(They are updated one after another in this order. Drag a row or use the arrows to change it)_.",
+  confirmForced: "_(Marked containers have no known update: they are pulled and recreated anyway)_.",
+  confirmRunning: "_(Running now, stopped and started again by the update)_",
   confirmButton: "_(Yes, update them)_",
   cancel: "_(Cancel)_",
   moveUp: "_(Move up)_",
   moveDown: "_(Move down)_",
   progressTitle: "_(Updating selected containers)_",
   busy: "_(An update is already running. Wait for it to finish and try again)_",
+  startFailed: "_(Could not reach the server, so nothing was started. Try again)_",
+  lost: "_(Connection lost)_",
+  retrying: "_(retrying)_",
+  lostSummary: "_(Lost contact with the server. The update may still be running; this page keeps retrying)_",
   error: "_(Could not load the container list)_",
   resultTitle: "_(Update run finished)_",
   resultUpdated: "_(updated)_",
   resultNotUpdated: "_(not updated)_",
-  resultHint: "_(A container that was not replaced kept its old image. Open the Docker log for the reason)_.",
+  resultStopped: "_(updated but not running)_",
+  resultMissing: "_(missing)_",
+  resultHint: "_(Not updated: the container was left as it was, with its old image. The system log names the reason, for example a failed pull)_.",
+  hintStopped: "_(Updated but not running: it was running before the update and did not start again. Its log shows why)_.",
+  hintMissing: "_(Missing: removed for the update, but the new container could not be created, so it no longer exists. Its settings are kept in its template: recreate it with Add Container, picking it under User templates. The progress window of the run shows why creating it failed)_.",
   dismiss: "_(Dismiss)_"
 };
 </script>

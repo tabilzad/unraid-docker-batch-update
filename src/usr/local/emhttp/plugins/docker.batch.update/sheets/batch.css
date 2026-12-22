@@ -106,6 +106,11 @@
   text-decoration: underline;
 }
 
+.dbu-link:focus-visible {
+  outline: 2px solid var(--dbu-link);
+  outline-offset: 2px;
+}
+
 /* Header */
 
 .dbu-head {
@@ -155,8 +160,11 @@
   margin-left: auto;
 }
 
-.dbu-toolbar input[type=button],
-.dbu-actions input[type=button] {
+/* <button> rather than input[type=button]: the stock Containers tab, which
+   shares this document, enables and disables every input[type=button] on
+   the page. Unraid styles both the same way. */
+.dbu-toolbar button[type=button],
+.dbu-actions button[type=button] {
   margin: 0;
 }
 
@@ -330,6 +338,11 @@
   color: var(--dbu-muted);
 }
 
+.dbu-result-text {
+  margin-top: 4px;
+  color: var(--dbu-text);
+}
+
 .dbu-result .dbu-link {
   margin-left: auto;
 }
@@ -415,9 +428,10 @@
   text-align: center;
 }
 
+/* Dark on orange: white on it is below 3:1 at this size. */
 .dbu .dbu-chip-on .dbu-chip-n {
   background: var(--dbu-accent);
-  color: #fff;
+  color: #1c1b1b;
 }
 
 .dbu-search {
@@ -667,6 +681,10 @@
   color: var(--dbu-muted);
 }
 
+.dbu-actions-info.dbu-lost {
+  color: var(--dbu-warn);
+}
+
 .dbu-actions-buttons {
   display: flex;
   align-items: center;
@@ -731,6 +749,29 @@ ol.dbu-confirm li.ui-sortable-helper {
   white-space: nowrap;
 }
 
+/* SweetAlert sits outside .dbu, so the theme variables do not reach it. */
+.dbu-confirm-flag {
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  font-size: 11px;
+  opacity: 0.75;
+  white-space: nowrap;
+}
+
+.dbu-confirm-notes {
+  max-width: 440px;
+  margin: 8px auto 0;
+  font-size: 12px;
+  text-align: left;
+  opacity: 0.85;
+}
+
+.dbu-confirm-notes p {
+  margin: 2px 0;
+}
+
 .dbu-confirm-mv {
   display: inline-flex;
   gap: 2px;
@@ -738,12 +779,20 @@ ol.dbu-confirm li.ui-sortable-helper {
 
 .dbu-confirm-mv a {
   padding: 2px 6px;
+  color: inherit;
+  text-decoration: none;
   opacity: 0.7;
   cursor: pointer;
 }
 
-.dbu-confirm-mv a:hover {
+.dbu-confirm-mv a:hover,
+.dbu-confirm-mv a:focus-visible {
   opacity: 1;
+}
+
+.dbu-confirm-mv a:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 1px;
 }
 
 /* Same conditions under which the stock footer is fixed. */
