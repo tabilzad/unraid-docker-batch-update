@@ -33,8 +33,10 @@ var dbu = {
   busyCheckedBefore: null, // "Last check" when an update from elsewhere was seen starting
   busyTimer: null,
   noTaskQueue: false,    // createTask exists but TaskCommand.php does not answer (see checkTasks)
-  check: null,           // update check run by CheckUpdates.php, started here or anywhere else: {source, before, fails, timer}
-  stockCheck: false,     // the Containers tab's own update check is in flight in this document
+  check: null,           // update check run by CheckUpdates.php, started here or anywhere else: {source, before, startedAt, fails, timer}
+  stockCheck: 0,         // when the Containers tab sent its own update check from this document (browser clock), 0 = none
+  elapsedTimer: null,
+  checkSlowMs: 180000,   // a check running longer than this gets a line saying it is still going
   starting: false,       // run confirmed, pre-flight checks still in flight
   run: null,             // our run: {names, before, wasRunning, status, timer, inFlight, fails, lost, checkedBefore, resumed, seenBusy}
   result: null,          // last finished run: {status, updated, stopped, failed, missing}
@@ -223,6 +225,13 @@ var dbu = {
     }
     dbu.lastClick = name;
     dbu.render();
+  },
+
+  // 42 s -> "0:42", 3725 s -> "1:02:05"
+  duration: function(ms) {
+    var s = Math.max(0, Math.floor(ms / 1000)), m = Math.floor(s / 60), h = Math.floor(m / 60);
+    var pad = function(n) { return (n < 10 ? '0' : '') + n; };
+    return (h ? h + ':' + pad(m % 60) : m) + ':' + pad(s % 60);
   },
 
   relTime: function(s) {
@@ -435,18 +444,49 @@ var dbu = {
     $('#dbu').toggleClass('dbu-locked', !!dbu.run);
   },
 
-  // Outcome of the last update check, or a list refresh that failed.
+  // While an update check runs: that it runs, for how long, and what to
+  // expect. Then in the same place its outcome, or a list refresh that failed.
+  // The box is a live region, so it is only written when its text changes;
+  // the elapsed time, rewritten every second, is hidden from screen readers.
   renderNotice: function() {
-    var n = dbu.notice, box = $('#dbu-notice');
-    if (!n) { box.addClass('dbu-hidden'); return; }
-    box.attr('data-tone', n.tone).html(
-      '<i class="fa ' + (n.tone == 'ok' ? 'fa-check-circle' : 'fa-exclamation-triangle') + ' dbu-result-icon"></i>' +
+    var n = dbu.notice, box = $('#dbu-notice'), src = dbu.checkSource(), tone, html;
+    if (src) {
+      tone = 'info';
+      html = dbu.progressHtml(src);
+    } else if (n) {
+      tone = n.tone;
+      html = '<i class="fa ' + (n.tone == 'ok' ? 'fa-check-circle' : 'fa-exclamation-triangle') + ' dbu-result-icon"></i>' +
+        '<div class="dbu-result-body">' +
+          '<div class="dbu-result-title">' + dbu.esc(n.title) + '</div>' +
+          (n.text ? '<div class="dbu-result-text">' + dbu.esc(n.text) + '</div>' : '') +
+        '</div>' +
+        '<a href="#" role="button" class="dbu-link dbu-dismiss">' + dbu.esc(dbuText.dismiss) + '</a>';
+    }
+    if (!src) { clearInterval(dbu.elapsedTimer); dbu.elapsedTimer = null; }
+    if (!html) { box.addClass('dbu-hidden').removeData('html'); return; }
+    if (box.data('html') !== tone + html) box.data('html', tone + html).attr('data-tone', tone).html(html);
+    box.removeClass('dbu-hidden');
+    if (!src) return;
+    var t = dbu.checkStartedAt(), el = box.find('.dbu-elapsed'), text = t ? '· ' + dbu.duration(Date.now() - t) : '';
+    if (el.text() !== text) el.text(text);
+    if (!dbu.elapsedTimer) dbu.elapsedTimer = setInterval(dbu.renderNotice, 1000);
+  },
+
+  progressHtml: function(src) {
+    var lines = [{page: dbuText.checkProgress, scheduled: dbuText.checkProgressScheduled, stock: dbuText.checkProgressStock}[src]];
+    var t = dbu.checkStartedAt();
+    if (dbu.check && dbu.check.fails >= dbu.lostAfter) lines.push(dbuText.lost + ' · ' + dbuText.retrying);
+    else if (t && Date.now() - t >= dbu.checkSlowMs) lines.push(dbuText.checkSlow);
+    return '<i class="fa fa-refresh fa-spin dbu-result-icon"></i>' +
       '<div class="dbu-result-body">' +
-        '<div class="dbu-result-title">' + dbu.esc(n.title) + '</div>' +
-        (n.text ? '<div class="dbu-result-text">' + dbu.esc(n.text) + '</div>' : '') +
-      '</div>' +
-      '<a href="#" role="button" class="dbu-link dbu-dismiss">' + dbu.esc(dbuText.dismiss) + '</a>'
-    ).removeClass('dbu-hidden');
+        '<div class="dbu-result-title">' + dbu.esc(dbuText.checkingTitle) + '&hellip; <span class="dbu-elapsed" aria-hidden="true"></span></div>' +
+        lines.map(function(l) { return '<div class="dbu-result-text">' + dbu.esc(l) + '</div>'; }).join('') +
+      '</div>';
+  },
+
+  // When the running check started (browser clock), or 0 when not known.
+  checkStartedAt: function() {
+    return dbu.check ? dbu.check.startedAt : dbu.stockCheck;
   },
 
   renderResult: function() {
@@ -562,7 +602,7 @@ var dbu = {
   // follows it to its end before it reports the outcome.
   checkForUpdates: function() {
     if (dbu.locked()) return;
-    var c = dbu.check = {source: 'page', before: dbu.availableNames(), fails: 0, timer: null};
+    var c = dbu.check = {source: 'page', before: dbu.availableNames(), startedAt: Date.now(), fails: 0, timer: null};
     dbu.notice = null;
     dbu.render();
     $.post(dbu.base + '/include/CheckUpdates.php', {}, null, 'json').done(function(s) {
@@ -580,7 +620,14 @@ var dbu = {
   // page did not start (from another page, from this one before a reload, or
   // the scheduled check) is followed too: it locks the page all the same.
   followCheck: function(s) {
-    var c = dbu.check || (dbu.check = {before: null, fails: 0, timer: null});
+    var c = dbu.check;
+    if (!c) {
+      // How long it has run, by the server's clock: the same on every page.
+      var ran = s.started_at && s.now ? Math.max(0, s.now - s.started_at) * 1000 : null;
+      c = dbu.check = {before: null, startedAt: ran === null ? 0 : Date.now() - ran, fails: 0, timer: null};
+      // An earlier check's outcome is out of date once another one runs.
+      if (dbu.notice && dbu.notice.kind == 'check') dbu.notice = null;
+    }
     var source = s.source == 'scheduled' ? 'scheduled' : 'page';
     // The rows are only redrawn when what they show changes, not on every poll.
     if (c.source !== source) { c.source = source; dbu.render(); } else dbu.renderCards();
@@ -1010,10 +1057,14 @@ $(function() {
   var stockList  = /\/dynamix\.docker\.manager\/include\/DockerContainers\.php/;
   var stockStart = /\/include\/(StartCommand|TaskCommand)\.php/;
   $(document).ajaxSend(function(e, xhr, o) {
-    if (stockCheck.test(o.url) && !dbu.stockCheck) { dbu.stockCheck = true; dbu.render(); }
+    if (stockCheck.test(o.url) && !dbu.stockCheck) {
+      dbu.stockCheck = Date.now();
+      if (dbu.notice && dbu.notice.kind == 'check') dbu.notice = null;
+      dbu.render();
+    }
   }).ajaxComplete(function(e, xhr, o) {
     if (stockCheck.test(o.url) && dbu.stockCheck) {
-      dbu.stockCheck = false;
+      dbu.stockCheck = 0;
       // During a run the full list waits for the run's end (see ContainerList.php).
       if (dbu.run) dbu.render(); else dbu.load();
     } else if (stockList.test(o.url)) {
