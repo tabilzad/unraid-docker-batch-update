@@ -59,9 +59,12 @@ var dbu = {
 
   // Fetches the container list. Hands over the parsed list, or null when the
   // request failed or did not return one (an expired login answers with the
-  // login page, which is not JSON).
-  fetchList: function(cb) {
-    $.getJSON(dbu.base + '/include/ContainerList.php').done(function(data) {
+  // login page, which is not JSON). mode 'ids': names, IDs and running state
+  // only, read straight from Docker without touching any stock file; that is
+  // all a run needs, and the full list must not be built while one runs (see
+  // include/ContainerList.php).
+  fetchList: function(cb, mode) {
+    $.getJSON(dbu.base + '/include/ContainerList.php' + (mode ? '?mode=' + mode : '')).done(function(data) {
       cb(data && $.isArray(data.containers) ? data : null);
     }).fail(function() { cb(null); });
   },
@@ -282,6 +285,8 @@ var dbu = {
   },
 
   stateCell: function(ct) {
+    // Between being removed and recreated by the updater, a container does not exist.
+    if (ct.absent) return '<span class="dbu-dot" data-tone="neutral"></span>' + dbu.esc(dbuText.removed);
     var tone = ct.paused ? 'warn' : (ct.running ? 'ok' : 'neutral');
     var text = ct.paused ? dbuText.paused : (ct.running ? dbuText.running : dbuText.stopped);
     return '<span class="dbu-dot" data-tone="' + tone + '"></span>' + dbu.esc(text);
@@ -620,6 +625,16 @@ var dbu = {
     return byName;
   },
 
+  // Running state from a poll, onto the list on screen, so the State column
+  // follows each container through stop, removal and recreation.
+  applyLive: function(byName) {
+    dbu.containers.forEach(function(ct) {
+      var live = byName[ct.name];
+      ct.absent = !live;
+      if (live) { ct.running = live.running; ct.paused = live.paused; }
+    });
+  },
+
   // One poll: the container list, then whether the updater still runs. A run
   // only ends on a definite "not running"; failed requests are retried with a
   // growing delay, and after a few in a row the page says it lost contact.
@@ -631,7 +646,9 @@ var dbu = {
     dbu.fetchList(function(data) {
       if (dbu.run !== r) return;
       if (!data) { r.inFlight = false; return dbu.noAnswer(r, dbu.poll); }
-      dbu.applyIds(r, dbu.byNameOf(data));
+      var byName = dbu.byNameOf(data);
+      dbu.applyIds(r, byName);
+      dbu.applyLive(byName);
       dbu.checkBusy(function(busy) {
         if (dbu.run !== r) return;
         if (busy === null) { r.inFlight = false; return dbu.noAnswer(r, dbu.poll); }
@@ -645,7 +662,7 @@ var dbu = {
           dbu.finish(r);
         }
       });
-    });
+    }, 'ids');
   },
 
   // Counts a request that went unanswered while following a run. After a few
@@ -695,7 +712,7 @@ var dbu = {
       dbu.load(function(ok) { if (ok) dbu.noteUpdate(r.checkedBefore); });
       dbu.watchBusy();
       if (typeof loadlist === 'function') loadlist();
-    });
+    }, 'ids');
   },
 
   // The way out when the server stays unreachable: stop following the run
@@ -785,7 +802,8 @@ $(function() {
   }).ajaxComplete(function(e, xhr, o) {
     if (stockCheck.test(o.url) && dbu.checking === 'stock') {
       dbu.checking = false;
-      dbu.load();
+      // During a run the full list waits for the run's end (see ContainerList.php).
+      if (dbu.run) dbu.render(); else dbu.load();
     } else if (stockList.test(o.url)) {
       dbu.loadSoon();
     } else if (stockStart.test(o.url) && !dbu.run && /(^|&)cmd=update_container/.test(o.data || '') && !/(^|&)pid=/.test(o.data || '')) {

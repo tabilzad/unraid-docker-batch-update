@@ -5,8 +5,19 @@
  * in the same order as the Docker Containers page, together with its update
  * state as recorded by the stock dockerMan update check.
  *
- * Read-only: this endpoint never changes anything. It is fetched with GET and
- * is protected by the normal webGUI login like every other plugin include.
+ * The full list comes from the stock getAllInfo(), the call the Containers tab
+ * makes for its own list. That call also rewrites the stock Docker manager's
+ * cache file (docker.json), so it is not free of side effects, and it must not
+ * run while update_container works: update_container edits the same file, and
+ * a getAllInfo() that read it just before can write back an entry the updater
+ * has just removed, leaving a freshly updated container marked "update
+ * available".
+ *
+ * ?mode=ids returns only the names, IDs and running state, read from Docker,
+ * and writes nothing. The page polls that while an update runs.
+ *
+ * Fetched with GET and protected by the normal webGUI login like every other
+ * plugin include.
  */
 $docroot ??= ($_SERVER['DOCUMENT_ROOT'] ?: '/usr/local/emhttp');
 require_once "$docroot/webGui/include/Helpers.php";
@@ -15,12 +26,37 @@ require_once "$docroot/plugins/docker.batch.update/include/LastCheck.php";
 
 header('Content-Type: application/json');
 
-$DockerClient    = new DockerClient();
-$DockerTemplates = new DockerTemplates();
+// Never emit a half-written body: on an encoding problem (e.g. a stray byte in
+// a container label) report it as an error instead of an empty response.
+function dbu_emit($data) {
+  $json = json_encode($data, JSON_INVALID_UTF8_SUBSTITUTE);
+  if ($json === false) {
+    http_response_code(500);
+    $json = json_encode(['error' => json_last_error_msg()]);
+  }
+  echo $json;
+}
 
-$containers = $DockerClient->getDockerContainers();
-$allInfo    = $DockerTemplates->getAllInfo();
-$status     = DockerUtil::loadJSON($dockerManPaths['update-status']);
+$DockerClient = new DockerClient();
+$containers   = $DockerClient->getDockerContainers();
+
+if (($_GET['mode'] ?? '') === 'ids') {
+  $list = [];
+  foreach ($containers as $ct) {
+    $list[] = [
+      'name'    => $ct['Name'],
+      'id'      => (string)($ct['Id'] ?? ''),
+      'running' => (bool)$ct['Running'],
+      'paused'  => (bool)$ct['Paused'],
+    ];
+  }
+  dbu_emit(['containers' => $list, 'now' => time()]);
+  return;
+}
+
+$DockerTemplates = new DockerTemplates();
+$allInfo = $DockerTemplates->getAllInfo();
+$status  = DockerUtil::loadJSON($dockerManPaths['update-status']);
 
 // Same ordering as the stock Docker Containers page (user drag & drop order).
 if (is_file($dockerManPaths['user-prefs'])) {
@@ -93,16 +129,9 @@ foreach ($containers as $ct) {
 // on the browser clock.
 [$checked, $statusMtime] = dbu_last_check($dockerManPaths['update-status']);
 
-// Never emit a half-written body: on an encoding problem (e.g. a stray byte in
-// a container label) report it as an error instead of an empty response.
-$json = json_encode([
+dbu_emit([
   'containers'   => $list,
   'checked_at'   => $checked,
   'status_mtime' => $statusMtime,
   'now'          => time(),
-], JSON_INVALID_UTF8_SUBSTITUTE);
-if ($json === false) {
-  http_response_code(500);
-  $json = json_encode(['error' => json_last_error_msg()]);
-}
-echo $json;
+]);

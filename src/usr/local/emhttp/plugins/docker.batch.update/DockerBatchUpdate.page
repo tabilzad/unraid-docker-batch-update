@@ -108,6 +108,7 @@ var dbuText = {
   running: "_(Started)_",
   stopped: "_(Stopped)_",
   paused: "_(Paused)_",
+  removed: "_(Removed)_",
   autostart: "_(Autostart)_",
   reasons: {
     compose: "_(Managed by Docker Compose)_",
