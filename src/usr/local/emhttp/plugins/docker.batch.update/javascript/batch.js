@@ -8,7 +8,9 @@
  * polls the container list while that script runs. Docker gives a recreated
  * container a new ID, so a selected container counts as updated once its ID
  * differs from the one recorded when the run started. That works for normal
- * and forced updates alike and needs nothing from the stock progress log.
+ * and forced updates alike and needs nothing from the stock progress log. The
+ * run is also kept in the browser's storage, so a reload, or coming back to
+ * the page later, picks it up again.
  */
 var dbu = {
   base: '/plugins/docker.batch.update',
@@ -32,12 +34,14 @@ var dbu = {
   busyTimer: null,
   checking: false,       // update check in flight: true (ours) or 'stock' (Containers tab)
   starting: false,       // run confirmed, pre-flight checks still in flight
-  run: null,             // our run: {names, before, status, timer, inFlight, fails, lost}
+  run: null,             // our run: {names, before, wasRunning, status, timer, inFlight, fails, lost, checkedBefore, resumed, seenBusy}
   result: null,          // last finished run: {status, updated, stopped, failed, missing}
   notice: null,          // {kind: 'check' | 'load', tone, title, text}
   lastClick: null,       // index into visible() for shift-click ranges
   pollMs: 3000,
   lostAfter: 3,          // failed polls in a row before the page says it lost contact
+  runKey: 'dbu-run',     // localStorage key of the run being followed
+  runMaxAge: 6 * 3600 * 1000, // a saved run older than this (ms) is not picked up again
 
   // Safe in both text and attribute context. (jQuery's .text().html() trick
   // leaves quotes alone, so it is not safe inside attributes.)
@@ -593,6 +597,7 @@ var dbu = {
         dbu.renderResult();
         dbu.run = {names: names, before: before, wasRunning: wasRunning, status: status, timer: null, inFlight: false,
           fails: 0, lost: false, checkedBefore: dbu.checkedAt};
+        dbu.saveRun();
         dbu.render();
         // Same call as the stock "Update All" button: update_container takes a
         // '*' separated, URI-encoded list and processes it sequentially.
@@ -655,6 +660,7 @@ var dbu = {
         r.fails = 0;
         r.lost = false;
         if (busy) {
+          r.seenBusy = true;
           r.inFlight = false;
           dbu.render();
           r.timer = setTimeout(dbu.poll, dbu.pollMs);
@@ -705,11 +711,15 @@ var dbu = {
         }
       });
       dbu.run = null;
+      dbu.clearRun();
       dbu.busy = false;
       dbu.result = res;
       dbu.selected = {};
       dbu.renderResult();
-      dbu.load(function(ok) { if (ok) dbu.noteUpdate(r.checkedBefore); });
+      // A run picked up after a reload that had already ended is not noted: a
+      // real check may have run since, and the note would hide it.
+      var note = !r.resumed || r.seenBusy;
+      dbu.load(function(ok) { if (ok && note) dbu.noteUpdate(r.checkedBefore); });
       dbu.watchBusy();
       if (typeof loadlist === 'function') loadlist();
     }, 'ids');
@@ -722,10 +732,57 @@ var dbu = {
     if (!r) return;
     clearTimeout(r.timer);
     dbu.run = null;
+    dbu.clearRun();
     dbu.busy = null;
     dbu.render();
     dbu.load();
     dbu.watchBusy();
+  },
+
+  // Keeps the run in the browser: the stock updater carries on when the page is
+  // reloaded or closed. The list as it was at the start goes with it, because
+  // while the updater runs the full list is not fetched (see fetchList).
+  saveRun: function() {
+    var r = dbu.run;
+    try {
+      localStorage.setItem(dbu.runKey, JSON.stringify({
+        started: Date.now(), names: r.names, before: r.before, wasRunning: r.wasRunning, checkedBefore: r.checkedBefore,
+        list: {containers: dbu.containers, checked_at: dbu.checkedAt, status_mtime: dbu.statusMtime, now: dbu.serverNow, loadedAt: dbu.loadedAt}
+      }));
+    } catch (e) {}
+  },
+
+  clearRun: function() {
+    try { localStorage.removeItem(dbu.runKey); } catch (e) {}
+  },
+
+  // Picks up a run saved by saveRun and polls it at once: if the updater has
+  // finished meanwhile, the first poll reports the outcome. Answers whether
+  // there was a run to pick up.
+  resume: function() {
+    var s = null;
+    try { s = JSON.parse(localStorage.getItem(dbu.runKey)); } catch (e) {}
+    if (!s) return false;
+    var age = Date.now() - s.started;
+    if (!(age >= 0 && age < dbu.runMaxAge) || !$.isArray(s.names) || !s.names.length || !s.before ||
+        !s.wasRunning || typeof s.checkedBefore != 'number' || !s.list || !$.isArray(s.list.containers)) {
+      dbu.clearRun();
+      return false;
+    }
+    dbu.loaded = true;
+    dbu.containers = s.list.containers;
+    dbu.byName = dbu.byNameOf(s.list);
+    dbu.checkedAt = s.list.checked_at || 0;
+    dbu.statusMtime = s.list.status_mtime || 0;
+    dbu.serverNow = s.list.now || 0;
+    dbu.loadedAt = s.list.loadedAt || 0;
+    var status = {};
+    s.names.forEach(function(n, i) { status[n] = i ? 'queued' : 'updating'; });
+    dbu.run = {names: s.names, before: s.before, wasRunning: s.wasRunning, status: status, timer: null, inFlight: false,
+      fails: 0, lost: false, checkedBefore: s.checkedBefore, resumed: true, seenBusy: false};
+    dbu.render();
+    dbu.poll();
+    return true;
   },
 
   // Every update rewrites the stock update status file, whose age is what
@@ -822,8 +879,10 @@ $(function() {
   try { dbu.view = localStorage.getItem('dbu-view') || 'available'; } catch (e) {}
   if (dbu.view != 'all' && dbu.view != 'running') dbu.view = 'available';
 
-  dbu.load();
-  dbu.watchBusy();
+  if (!dbu.resume()) {
+    dbu.load();
+    dbu.watchBusy();
+  }
   // Keep "Last check" ticking while the page stays open.
   setInterval(function() { if (!dbu.run) dbu.renderCards(); }, 60000);
 });

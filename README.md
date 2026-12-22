@@ -48,7 +48,7 @@ Requires Unraid 7.0 or newer. Tested on 7.3.2.
 ## Tips
 
 - Updates run in the order shown, which is the Docker Containers page order. To update a database before the apps that use it, move it up in the confirmation step for that run, or drag it higher on the Docker Containers page to change the order for good.
-- You can close the progress window. The update keeps going in the background, just like **Update All**, and the Batch Update tab keeps showing each container's progress until the run ends.
+- You can close the progress window, reload the page or leave it. The update keeps going in the background, just like **Update All**. Come back to the Batch Update tab in the same browser within six hours and it picks the run up again: each container's progress while it runs, the outcome once it has ended.
 
 ## Development
 

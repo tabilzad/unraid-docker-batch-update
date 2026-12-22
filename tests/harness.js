@@ -86,7 +86,7 @@ class FakeServer {
     }
     return JSON.stringify({
       containers: this.containers.filter(c => !c.absent).map(c => {
-        const o = Object.assign({}, c); delete o.absent; delete o.manager; return o;
+        const o = Object.assign({}, c); delete o.absent; delete o.manager; delete o.wasRunning; return o;
       }),
       checked_at: own != null ? own : this.checkedAtForList(),
       status_mtime: st,
@@ -111,10 +111,10 @@ class FakeServer {
   startUpdate(names) {
     const self = this;
     const queue = names.slice();
-    this.proc = {names: names.slice(), pid: String(4000 + this.idSeq++)};
+    const proc = this.proc = {names: names.slice(), queue, current: undefined, pid: String(4000 + this.idSeq++)};
     const T = this.h.window;
     function next() {
-      const n = queue.shift();
+      const n = proc.current = queue.shift();
       if (n === undefined) { self.proc = null; self.procEnded = true; self.onProcEnd && self.onProcEnd(); return; }
       const c = self.containers.find(x => x.name === n);
       if (!c) return T.setTimeout(next, 10);
@@ -122,13 +122,15 @@ class FakeServer {
         if (self.pullFail[n]) return next();
         // setUpdateStatus on a successful pull rewrites the status file
         self.statusMtime = self.h.nowSec();
-        const wasRunning = c.running;
+        // (kept on the container in case a page reload restarts this step)
+        const wasRunning = c.wasRunning = c.wasRunning !== undefined ? c.wasRunning : c.running;
         c.running = false;
         T.setTimeout(function() {
           c.absent = true;     // removed
           T.setTimeout(function() {
             if (self.createFail[n]) { self.containers = self.containers.filter(x => x !== c); return next(); }
             c.absent = false;
+            delete c.wasRunning;
             c.id = n + '-id' + (self.idSeq++);
             c.state = 'current'; c.local = c.remote;
             c.running = wasRunning && !self.startFail[n];
@@ -139,6 +141,18 @@ class FakeServer {
     }
     T.setTimeout(next, 300);
     return this.proc.pid;
+  }
+  // A page reload: the server carries on under the new page's clock. Timers on
+  // the old page's clock never fire again, so the update in progress restarts
+  // at the container it was working on.
+  rebind(h) {
+    this.h = h;
+    this.onProcEnd = null;   // the progress window went with the old page
+    const p = this.proc;
+    if (!p) return;
+    this.proc = null;
+    this.startUpdate([p.current].concat(p.queue).filter(n => n !== undefined));
+    this.proc.pid = p.pid;
   }
   handle(req, respond) {
     const url = req.url, h = this.h;
@@ -193,22 +207,30 @@ class FakeServer {
   }
 }
 
+// opts.reload: an earlier page. The new one is that page reloaded: same server,
+// same localStorage, same time. opts.beforeBoot(h) runs before the page's
+// scripts, e.g. to let time pass while no page is open.
 async function create(opts) {
   opts = opts || {};
+  const prev = opts.reload;
   const dom = new JSDOM('<!DOCTYPE html><html><head></head><body>' + pageHtml() + '</body></html>', {
     url: 'http://tower/Docker', runScripts: 'outside-only', pretendToBeVisual: true
   });
   const window = dom.window;
-  const clock = FakeTimers.withGlobal(window).install({now: Date.UTC(2026, 11, 22, 12, 0, 0), toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date']});
+  const clock = FakeTimers.withGlobal(window).install({now: prev ? prev.clock.now : Date.UTC(2026, 11, 22, 12, 0, 0), toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date']});
   const h = {dom, window, document: window.document, clock};
   h.nowSec = () => Math.floor(clock.now / 1000);
-  if (opts.storage) {
-    Object.keys(opts.storage).forEach(k => window.sessionStorage.setItem(k, opts.storage[k]));
+  const stored = Object.assign({}, opts.localStorage);
+  if (prev) {
+    const ls = prev.window.localStorage;
+    for (let i = 0; i < ls.length; i++) stored[ls.key(i)] = ls.getItem(ls.key(i));
   }
+  Object.keys(stored).forEach(k => window.localStorage.setItem(k, stored[k]));
   window.eval(fs.readFileSync(require.resolve('jquery/dist/jquery.js'), 'utf8'));
   const $ = window.jQuery;
   h.$ = $;
-  const server = new FakeServer(h, opts.server);
+  const server = prev ? prev.server : new FakeServer(h, opts.server);
+  if (prev) server.rebind(h);
   h.server = server;
   if (opts.inject) opts.inject(server);
   // CSRF prefilter like the webGUI
@@ -278,6 +300,7 @@ async function create(opts) {
       };
     });
   };
+  if (opts.beforeBoot) await opts.beforeBoot(h);
   // page inline scripts (dbuText), then batch.js
   window.document.querySelectorAll('script').forEach(s => { if (s.textContent.trim()) window.eval(s.textContent); });
   window.eval(fs.readFileSync(path.join(BASE, 'javascript/batch.js'), 'utf8'));
