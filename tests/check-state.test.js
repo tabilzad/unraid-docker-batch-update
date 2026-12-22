@@ -22,7 +22,7 @@ test('a check whose list reload fails ends as idle, and says the list may be sta
 
 test('a failed check stays reported when the list reload fails too', async () => {
   const h = await create();
-  h.server.injectFailures('CheckUpdates.php', 1);
+  h.server.injectFailures('POST CheckUpdates.php', 1);
   h.server.injectFailures('ContainerList.php', 1);
   h.click('#dbu-check');
   await h.tick(10000);

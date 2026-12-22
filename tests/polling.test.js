@@ -28,6 +28,7 @@ test('the State column follows the container while it is updated', async () => {
   for (let i = 0; i < 150 && (h.dbu.run || i < 5); i++) { await h.tick(200); const r = h.row('alpha'); if (r) seen.add(r.state); }
   ok(seen.has('Stopped'), 'saw it stopped: ' + [...seen]);
   ok(seen.has('Removed'), 'saw it removed: ' + [...seen]);
+  await h.tick(500);   // the list reload that follows the run
   eq(h.row('alpha').state, 'Started', 'running again at the end');
 });
 
@@ -42,5 +43,5 @@ test('a stock check finishing during a run does not load the full list', async (
   ok(h.dbu.run, 'still running');
   const full = h.server.requests.filter(r => /ContainerList\.php/.test(r.url) && !/mode=ids/.test(r.url) && r.t > t);
   eq(full.length, 0, 'full list requests');
-  ok(!h.dbu.checking, 'checking state cleared');
+  ok(!h.dbu.checkSource(), 'checking state cleared');
 });

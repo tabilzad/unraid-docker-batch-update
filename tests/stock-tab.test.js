@@ -43,11 +43,13 @@ test('guards refuse to start while another update runs', async () => {
   // the busy watch may not have seen it yet; the guards must still hold once it has
   await h.tick(16000);
   ok(h.dbu.busy, 'busy seen');
-  const swals = h.swals.length, checks = h.req('DockerUpdate.php').length + h.req('CheckUpdates.php').length;
+  // (the page asks CheckUpdates.php about running checks with GETs; a POST starts one)
+  const starts = () => h.req('DockerUpdate.php').length + h.req('CheckUpdates.php').filter(r => r.type === 'POST').length;
+  const swals = h.swals.length, checks = starts();
   h.dbu.update(); h.dbu.checkForUpdates();
   await h.tick(200);
   eq(h.swals.length, swals, 'no confirm dialog while busy');
-  eq(h.req('DockerUpdate.php').length + h.req('CheckUpdates.php').length, checks, 'no check while busy');
+  eq(starts(), checks, 'no check while busy');
 });
 
 test('an older list response does not overwrite a newer one', async () => {
