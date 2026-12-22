@@ -24,10 +24,12 @@ var dbu = {
   busy: false,           // the stock updater is running (ours or someone else's)
   busyTimer: null,
   checking: false,       // "Check for Updates" in flight
-  run: null,             // our run: {names, before, status, timer}
+  starting: false,       // run confirmed, pre-flight checks still in flight
+  run: null,             // our run: {names, before, status, timer, inFlight, fails, lost}
   result: null,          // last finished run: {status, updated, failed}
   lastClick: null,       // index into visible() for shift-click ranges
   pollMs: 3000,
+  lostAfter: 3,          // failed polls in a row before the page says it lost contact
 
   // Safe in both text and attribute context. (jQuery's .text().html() trick
   // leaves quotes alone, so it is not safe inside attributes.)
@@ -47,9 +49,23 @@ var dbu = {
 
   /* ---------------------------------------------------------------- data */
 
+  // Fetches the container list. Hands over the parsed list, or null when the
+  // request failed or did not return one (an expired login answers with the
+  // login page, which is not JSON).
+  fetchList: function(cb) {
+    $.getJSON(dbu.base + '/include/ContainerList.php').done(function(data) {
+      cb(data && $.isArray(data.containers) ? data : null);
+    }).fail(function() { cb(null); });
+  },
+
   load: function(cb) {
-    $.getJSON(dbu.base + '/include/ContainerList.php', function(data) {
-      dbu.containers = data.containers || [];
+    dbu.fetchList(function(data) {
+      if (!data) {
+        $('#dbu-list').html('<tr><td colspan="7" class="dbu-loading dbu-error"><i class="fa fa-exclamation-triangle"></i> ' + dbu.esc(dbuText.error) + '</td></tr>');
+        if (cb) cb(false);
+        return;
+      }
+      dbu.containers = data.containers;
       dbu.byName = {};
       dbu.containers.forEach(function(ct) { dbu.byName[ct.name] = ct; });
       dbu.checkedAt = data.checked_at || 0;
@@ -58,9 +74,6 @@ var dbu = {
       dbu.prune();
       dbu.render();
       if (cb) cb(true);
-    }).fail(function() {
-      $('#dbu-list').html('<tr><td colspan="7" class="dbu-loading dbu-error"><i class="fa fa-exclamation-triangle"></i> ' + dbu.esc(dbuText.error) + '</td></tr>');
-      if (cb) cb(false);
     });
   },
 
@@ -250,7 +263,9 @@ var dbu = {
 
     if (dbu.run) {
       var done = dbu.run.names.filter(function(n) { return dbu.run.status[n] == 'done'; }).length;
-      dbu.card('updater', dbuText.runningState, 'info', done + ' / ' + dbu.run.names.length + ' ' + dbuText.doneCount);
+      var progress = done + ' / ' + dbu.run.names.length + ' ' + dbuText.doneCount;
+      if (dbu.run.lost) dbu.card('updater', dbuText.lost, 'warn', dbuText.retrying + ' · ' + progress);
+      else dbu.card('updater', dbuText.runningState, 'info', progress);
     } else if (dbu.checking) {
       dbu.card('updater', dbuText.checking, 'info', '');
     } else if (dbu.busy) {
@@ -278,7 +293,10 @@ var dbu = {
     var pickable = rows.filter(dbu.selectable).length;
     var onShown = rows.filter(function(ct) { return dbu.selected[ct.name] && dbu.selectable(ct); }).length;
     var locked = !!dbu.run || dbu.busy || dbu.checking;
-    $('#dbu-summary').text(names.length ? names.length + ' ' + dbuText.selected : dbuText.summaryNone);
+    var lost = !!(dbu.run && dbu.run.lost);
+    $('#dbu-summary').toggleClass('dbu-lost', lost)
+      .text(lost ? dbuText.lostSummary : (names.length ? names.length + ' ' + dbuText.selected : dbuText.summaryNone));
+    $('#dbu-stoptrack').toggleClass('dbu-hidden', !lost);
     $('#dbu-clear').toggleClass('dbu-hidden', !names.length || !!dbu.run);
     $('#dbu-update').val(dbuText.updateSelected + (names.length ? ' (' + names.length + ')' : '')).prop('disabled', !names.length || locked);
     $('#dbu-check').prop('disabled', locked);
@@ -307,12 +325,14 @@ var dbu = {
   /* ------------------------------------------------------- stock updater */
 
   // Asks the stock command runner whether update_container is running. With
-  // 'pid' set it only reports (pgrep), it never starts anything.
+  // 'pid' set it only reports (pgrep), it never starts anything. Answers true
+  // or false, or null when the server did not give a usable answer: a failed
+  // request is not evidence that nothing is running.
   checkBusy: function(cb) {
     $.post('/webGui/include/StartCommand.php', {cmd: 'update_container', pid: 1}, function(pid) {
       var p = String(pid == null ? '' : pid).trim();
-      cb(p !== '' && p !== '0');
-    }).fail(function() { cb(false); });
+      cb(p === '' || p === '0' ? false : (/^\d+$/.test(p) ? true : null));
+    }).fail(function() { cb(null); });
   },
 
   // Keeps the Updater card honest when "Update All" or a single update was
@@ -322,6 +342,11 @@ var dbu = {
     clearTimeout(dbu.busyTimer);
     dbu.checkBusy(function(busy) {
       if (dbu.run) return;
+      if (busy === null) {
+        // No answer: keep what we last knew and ask again later.
+        dbu.busyTimer = setTimeout(dbu.watchBusy, 15000);
+        return;
+      }
       var was = dbu.busy;
       dbu.busy = busy;
       if (was && !busy) dbu.load(); else if (was !== busy) dbu.render();
@@ -343,7 +368,7 @@ var dbu = {
 
   update: function() {
     var names = dbu.selectedNames();
-    if (!names.length || dbu.run) return;
+    if (!names.length || dbu.run || dbu.starting) return;
     var items = names.map(function(n) {
       return '<li data-name="' + dbu.esc(n) + '">' +
         '<i class="fa fa-bars dbu-grip"></i>' +
@@ -373,9 +398,23 @@ var dbu = {
   },
 
   start: function(order) {
-    // Refuse to start while the stock updater is already busy (Update All, single update, ...).
+    // A second click on the confirm button while the checks below run is ignored.
+    if (dbu.starting || dbu.run) return;
+    // The dialog's confirm button is shared by every SweetAlert on the page,
+    // so it is enabled again before any other dialog takes over.
+    var confirmBtn = $('.sweet-alert button.confirm').prop('disabled', true);
+    var done = function() { dbu.starting = false; confirmBtn.prop('disabled', false); };
+    dbu.starting = true;
+    var abort = function() {
+      done();
+      swal({title: dbuText.progressTitle, text: dbuText.startFailed, type: 'error'});
+    };
+    // Refuse to start while the stock updater is already busy (Update All,
+    // single update, ...), and when the server cannot say whether it is.
     dbu.checkBusy(function(busy) {
+      if (busy === null) return abort();
       if (busy) {
+        done();
         swal({title: dbuText.progressTitle, text: dbuText.busy, type: 'error'});
         dbu.busy = true;
         dbu.render();
@@ -384,7 +423,10 @@ var dbu = {
       }
       // Fresh snapshot of the container IDs right before starting, so a
       // container counts as updated only when Docker replaced it in this run.
-      dbu.load(function() {
+      // Without one there is nothing to compare against, so nothing starts.
+      dbu.load(function(ok) {
+        if (!ok) return abort();
+        done();
         var names = order.filter(function(n) { return dbu.byName[n] && dbu.byName[n].updatable; });
         if (!names.length) { if (swal.close) swal.close(); return; }
         var before = {}, status = {};
@@ -394,7 +436,7 @@ var dbu = {
         });
         dbu.result = null;
         dbu.renderResult();
-        dbu.run = {names: names, before: before, status: status, timer: null};
+        dbu.run = {names: names, before: before, status: status, timer: null, inFlight: false, fails: 0, lost: false};
         dbu.render();
         // Same call as the stock "Update All" button: update_container takes a
         // '*' separated, URI-encoded list and processes it sequentially.
@@ -421,42 +463,60 @@ var dbu = {
     });
   },
 
+  byNameOf: function(data) {
+    var byName = {};
+    data.containers.forEach(function(ct) { byName[ct.name] = ct; });
+    return byName;
+  },
+
+  // One poll: the container list, then whether the updater still runs. A run
+  // only ends on a definite "not running"; failed requests are retried with a
+  // growing delay, and after a few in a row the page says it lost contact.
   poll: function() {
     var r = dbu.run;
-    if (!r) return;
+    if (!r || r.inFlight) return;
     clearTimeout(r.timer);
-    $.getJSON(dbu.base + '/include/ContainerList.php', function(data) {
+    r.inFlight = true;
+    dbu.fetchList(function(data) {
       if (dbu.run !== r) return;
-      var byName = {};
-      (data.containers || []).forEach(function(ct) { byName[ct.name] = ct; });
-      dbu.applyIds(r, byName);
+      if (!data) { r.inFlight = false; return dbu.noAnswer(r, dbu.poll); }
+      dbu.applyIds(r, dbu.byNameOf(data));
       dbu.checkBusy(function(busy) {
         if (dbu.run !== r) return;
+        if (busy === null) { r.inFlight = false; return dbu.noAnswer(r, dbu.poll); }
+        r.fails = 0;
+        r.lost = false;
         if (busy) {
+          r.inFlight = false;
           dbu.render();
           r.timer = setTimeout(dbu.poll, dbu.pollMs);
         } else {
           dbu.finish(r);
         }
       });
-    }).fail(function() {
-      if (dbu.run !== r) return;
-      r.timer = setTimeout(dbu.poll, dbu.pollMs);
     });
+  },
+
+  // Counts a request that went unanswered while following a run. After a few
+  // in a row the page says it lost contact; retries slow down to every 15 s.
+  noAnswer: function(r, retry) {
+    r.fails++;
+    r.lost = r.fails >= dbu.lostAfter;
+    dbu.render();
+    r.timer = setTimeout(retry, Math.min(dbu.pollMs * r.fails, 15000));
   },
 
   finish: function(r) {
     clearTimeout(r.timer);
+    // Keeps poll() (and dbuAfterUpdate) out while the run is being closed.
+    r.inFlight = true;
     // One last look: the final recreate can land between the list fetch and
-    // the busy check that ended the run.
-    $.getJSON(dbu.base + '/include/ContainerList.php').always(function(data) {
+    // the busy check that ended the run. Without that list the verdict would
+    // be a guess, so a failed fetch is retried like a failed poll.
+    dbu.fetchList(function(data) {
       if (dbu.run !== r) return;
-      // If this last fetch failed, keep what the previous poll established.
-      if (data && data.containers) {
-        var byName = {};
-        data.containers.forEach(function(ct) { byName[ct.name] = ct; });
-        dbu.applyIds(r, byName);
-      }
+      if (!data) return dbu.noAnswer(r, function() { if (dbu.run === r) dbu.finish(r); });
+      dbu.applyIds(r, dbu.byNameOf(data));
       var updated = [], failed = [];
       r.names.forEach(function(n) {
         if (r.status[n] == 'done') updated.push(n);
@@ -471,6 +531,18 @@ var dbu = {
       dbu.watchBusy();
       if (typeof loadlist === 'function') loadlist();
     });
+  },
+
+  // The way out when the server stays unreachable: stop following the run
+  // without claiming an outcome. The busy watch takes over from here.
+  stopTracking: function() {
+    var r = dbu.run;
+    if (!r) return;
+    clearTimeout(r.timer);
+    dbu.run = null;
+    dbu.render();
+    dbu.load();
+    dbu.watchBusy();
   }
 };
 
@@ -518,6 +590,7 @@ $(function() {
   $('#dbu-result').on('click', '.dbu-dismiss', function() { dbu.result = null; dbu.renderResult(); dbu.render(); });
   $('#dbu-check').on('click', dbu.checkForUpdates);
   $('#dbu-update').on('click', dbu.update);
+  $('#dbu-stoptrack').on('click', dbu.stopTracking);
 
   // Arrows inside the confirmation dialog (it lives outside #dbu).
   $(document).on('click', '.dbu-confirm .dbu-mv', function(e) {

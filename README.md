@@ -67,7 +67,10 @@ plugins/docker.batch.update.xml       Community Applications plugin wrapper
 ca_profile.xml                        Community Applications maintainer profile
 build.sh                              builds archive/<name>-<version>-noarch-1.txz and stamps version + MD5 into the .plg
 dev-deploy.sh                         copies src/ into the running web UI for quick testing (RAM only)
+tests/                                page behaviour tests: the page and batch.js in jsdom against a fake Unraid server
 ```
+
+Tests: `cd tests && npm ci && npm test` (Node 20 or later). They load the real `.page` markup and `batch.js` into jsdom with fake timers. A scripted server stands in for the stock endpoints, the Containers tab and `update_container`, modelled on webGUI 7.3. CI runs them on every push.
 
 Quick test on an Unraid box: `./dev-deploy.sh`, then reload the Docker page. Undo with `./dev-deploy.sh --remove`. This is only for a copy deployed by the script: if the plugin was installed from the Plugins page, remove it there (or with `plugin remove docker.batch.update.plg`). The script refuses to run while a real install is present.
 

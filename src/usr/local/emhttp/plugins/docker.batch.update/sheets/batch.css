@@ -667,6 +667,10 @@
   color: var(--dbu-muted);
 }
 
+.dbu-actions-info.dbu-lost {
+  color: var(--dbu-warn);
+}
+
 .dbu-actions-buttons {
   display: flex;
   align-items: center;
