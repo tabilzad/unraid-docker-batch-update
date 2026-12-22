@@ -4,6 +4,9 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   validate:
     runs-on: ubuntu-latest
@@ -93,3 +96,21 @@ jobs:
           tar -xJf "$work/archive/docker.batch.update-0000.00.00-noarch-1.txz" -C "$RUNNER_TEMP/built"
           rm -rf "$RUNNER_TEMP/built/install"
           diff -r "$RUNNER_TEMP/built" src
+
+  # A new .plg version on main, validated, becomes a GitHub release: a tag at
+  # this commit, its <CHANGES> entry as notes, the package attached. Unraid
+  # never reads it; it is the record of what shipped.
+  release:
+    needs: validate
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency: release
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Publish the .plg version as a GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/publish-release.sh "$GITHUB_SHA"
