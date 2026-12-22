@@ -33,7 +33,7 @@ var dbu = {
   checking: false,       // update check in flight: true (ours) or 'stock' (Containers tab)
   starting: false,       // run confirmed, pre-flight checks still in flight
   run: null,             // our run: {names, before, status, timer, inFlight, fails, lost}
-  result: null,          // last finished run: {status, updated, failed}
+  result: null,          // last finished run: {status, updated, stopped, failed, missing}
   notice: null,          // {kind: 'check' | 'load', tone, title, text}
   lastClick: null,       // index into visible() for shift-click ranges
   pollMs: 3000,
@@ -266,7 +266,9 @@ var dbu = {
         queued:   ['neutral', 'fa-clock-o',            dbuText.queued],
         updating: ['info',    'fa-refresh fa-spin',    dbuText.updating],
         done:     ['ok',      'fa-check',              dbuText.done],
-        failed:   ['bad',     'fa-exclamation-circle', dbuText.notUpdated]
+        stopped:  ['warn',    'fa-exclamation-circle', dbuText.doneStopped],
+        failed:   ['bad',     'fa-exclamation-circle', dbuText.notUpdated],
+        missing:  ['bad',     'fa-trash-o',            dbuText.missing]
       }[st];
       return dbu.badge(runMap[2], runMap[0], runMap[1]);
     }
@@ -407,16 +409,29 @@ var dbu = {
   renderResult: function() {
     var res = dbu.result, box = $('#dbu-result');
     if (!res) { box.addClass('dbu-hidden'); return; }
-    var tone = res.failed.length ? (res.updated.length ? 'warn' : 'bad') : 'ok';
-    var tags = res.updated.map(function(n) { return dbu.tag(n, 'ok', 'fa-check'); })
-      .concat(res.failed.map(function(n) { return dbu.tag(n, 'bad', 'fa-times'); })).join(' ');
+    // A missing container needs action; a run where nothing went through is bad too.
+    var tone = res.missing.length || (res.failed.length && !res.updated.length && !res.stopped.length) ? 'bad' :
+      (res.failed.length || res.stopped.length ? 'warn' : 'ok');
+    var counts = [res.updated.length + ' ' + dbuText.resultUpdated];
+    if (res.stopped.length) counts.push(res.stopped.length + ' ' + dbuText.resultStopped);
+    if (res.failed.length) counts.push(res.failed.length + ' ' + dbuText.resultNotUpdated);
+    if (res.missing.length) counts.push(res.missing.length + ' ' + dbuText.resultMissing);
+    var tags = [].concat(
+      res.updated.map(function(n) { return dbu.tag(n, 'ok', 'fa-check'); }),
+      res.stopped.map(function(n) { return dbu.tag(n, 'warn', 'fa-exclamation-circle'); }),
+      res.failed.map(function(n) { return dbu.tag(n, 'bad', 'fa-times'); }),
+      res.missing.map(function(n) { return dbu.tag(n, 'bad', 'fa-trash-o'); })
+    ).join(' ');
+    var hints = [];
+    if (res.missing.length) hints.push(dbuText.hintMissing);
+    if (res.stopped.length) hints.push(dbuText.hintStopped);
+    if (res.failed.length) hints.push(dbuText.resultHint);
     box.attr('data-tone', tone).html(
       '<i class="fa ' + (tone == 'ok' ? 'fa-check-circle' : 'fa-exclamation-triangle') + ' dbu-result-icon"></i>' +
       '<div class="dbu-result-body">' +
-        '<div class="dbu-result-title">' + dbu.esc(dbuText.resultTitle) + ': ' + res.updated.length + ' ' + dbu.esc(dbuText.resultUpdated) +
-          (res.failed.length ? ', ' + res.failed.length + ' ' + dbu.esc(dbuText.resultNotUpdated) : '') + '</div>' +
+        '<div class="dbu-result-title">' + dbu.esc(dbuText.resultTitle) + ': ' + dbu.esc(counts.join(', ')) + '</div>' +
         '<div class="dbu-result-list">' + tags + '</div>' +
-        (res.failed.length ? '<div class="dbu-result-hint">' + dbu.esc(dbuText.resultHint) + '</div>' : '') +
+        hints.map(function(h) { return '<div class="dbu-result-hint">' + dbu.esc(h) + '</div>'; }).join('') +
       '</div>' +
       '<a class="dbu-link dbu-dismiss">' + dbu.esc(dbuText.dismiss) + '</a>'
     ).removeClass('dbu-hidden');
@@ -563,15 +578,16 @@ var dbu = {
         done();
         var names = order.filter(function(n) { return dbu.byName[n] && dbu.byName[n].updatable; });
         if (!names.length) { if (swal.close) swal.close(); return; }
-        var before = {}, status = {};
+        var before = {}, wasRunning = {}, status = {};
         names.forEach(function(n, i) {
           before[n] = dbu.byName[n].id;
+          wasRunning[n] = !!dbu.byName[n].running;
           status[n] = i ? 'queued' : 'updating';
         });
         dbu.result = null;
         dbu.renderResult();
-        dbu.run = {names: names, before: before, status: status, timer: null, inFlight: false, fails: 0, lost: false,
-          checkedBefore: dbu.checkedAt};
+        dbu.run = {names: names, before: before, wasRunning: wasRunning, status: status, timer: null, inFlight: false,
+          fails: 0, lost: false, checkedBefore: dbu.checkedAt};
         dbu.render();
         // Same call as the stock "Update All" button: update_container takes a
         // '*' separated, URI-encoded list and processes it sequentially.
@@ -651,15 +667,29 @@ var dbu = {
     dbu.fetchList(function(data) {
       if (dbu.run !== r) return;
       if (!data) return dbu.noAnswer(r, function() { if (dbu.run === r) dbu.finish(r); });
-      dbu.applyIds(r, dbu.byNameOf(data));
-      var updated = [], failed = [];
+      var byName = dbu.byNameOf(data);
+      dbu.applyIds(r, byName);
+      var res = {status: r.status, updated: [], stopped: [], failed: [], missing: []};
       r.names.forEach(function(n) {
-        if (r.status[n] == 'done') updated.push(n);
-        else { r.status[n] = 'failed'; failed.push(n); }
+        var ct = byName[n];
+        if (r.status[n] == 'done') {
+          // Recreated. The stock updater starts it again only if it ran before;
+          // when that start failed the container is updated but down.
+          if (r.wasRunning[n] && ct && !ct.running) { r.status[n] = 'stopped'; res.stopped.push(n); }
+          else res.updated.push(n);
+        } else if (!ct) {
+          // The stock updater removes a container before it creates the new
+          // one, so a container that is gone was removed and never recreated.
+          r.status[n] = 'missing';
+          res.missing.push(n);
+        } else {
+          r.status[n] = 'failed';
+          res.failed.push(n);
+        }
       });
       dbu.run = null;
       dbu.busy = false;
-      dbu.result = {status: r.status, updated: updated, failed: failed};
+      dbu.result = res;
       dbu.selected = {};
       dbu.renderResult();
       dbu.load(function(ok) { if (ok) dbu.noteUpdate(r.checkedBefore); });

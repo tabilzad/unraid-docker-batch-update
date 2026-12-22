@@ -13,7 +13,7 @@ Unraid's Docker page has **Update All**, or you can update containers one at a t
 - **Check for Updates** button, which runs the stock Unraid update check and says what it found, including when it could not reach the internet
 - The **All** view lets you force-update containers that are already up to date
 - The confirmation step lists the run order; drag a row or use the arrows to change it for that run
-- While the run executes, each row shows queued, updating, updated or not updated, and a summary reports the outcome at the end
+- While the run executes, each row shows queued, updating, updated or not updated, and a summary reports the outcome at the end, including any container that did not start again or no longer exists
 - Greys out containers Unraid can't update itself (Docker Compose, containers without an Unraid template), and says why
 - Won't start if another container update is already running, and shows when one was started from the Containers tab
 

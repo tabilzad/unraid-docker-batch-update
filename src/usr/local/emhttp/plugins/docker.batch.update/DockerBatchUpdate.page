@@ -117,6 +117,8 @@ var dbuText = {
   queued: "_(Queued)_",
   updating: "_(Updating)_",
   done: "_(Updated)_",
+  doneStopped: "_(Updated, not running)_",
+  missing: "_(Missing)_",
   notUpdated: "_(Not updated)_",
   none: "_(Everything is up to date)_",
   noneHint: "_(Switch to All to force-update a container that is already current)_",
@@ -177,7 +179,11 @@ var dbuText = {
   resultTitle: "_(Update run finished)_",
   resultUpdated: "_(updated)_",
   resultNotUpdated: "_(not updated)_",
-  resultHint: "_(A container that was not replaced kept its old image. Open the Docker log for the reason)_.",
+  resultStopped: "_(updated but not running)_",
+  resultMissing: "_(missing)_",
+  resultHint: "_(Not updated: the container was left as it was, with its old image. The system log names the reason, for example a failed pull)_.",
+  hintStopped: "_(Updated but not running: it was running before the update and did not start again. Its log shows why)_.",
+  hintMissing: "_(Missing: removed for the update, but the new container could not be created, so it no longer exists. Its settings are kept in its template: recreate it with Add Container, picking it under User templates. The progress window of the run shows why creating it failed)_.",
   dismiss: "_(Dismiss)_"
 };
 </script>
