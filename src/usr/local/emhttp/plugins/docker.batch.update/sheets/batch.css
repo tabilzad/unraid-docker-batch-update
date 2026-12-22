@@ -155,8 +155,11 @@
   margin-left: auto;
 }
 
-.dbu-toolbar input[type=button],
-.dbu-actions input[type=button] {
+/* <button> rather than input[type=button]: the stock Containers tab, which
+   shares this document, enables and disables every input[type=button] on
+   the page. Unraid styles both the same way. */
+.dbu-toolbar button[type=button],
+.dbu-actions button[type=button] {
   margin: 0;
 }
 

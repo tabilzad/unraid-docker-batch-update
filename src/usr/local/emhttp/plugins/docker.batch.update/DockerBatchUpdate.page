@@ -31,7 +31,7 @@ if (!in_array($dbuTheme, ['black', 'white', 'azure', 'gray'], true)) $dbuTheme =
       <p class="dbu-desc">_(Tick the containers you want to update. They are updated one after another with Unraid's own update routine, in the order shown, and you can change that order in the confirmation step)_.</p>
     </div>
     <div class="dbu-toolbar">
-      <input type="button" id="dbu-check" value="_(Check for Updates)_">
+      <button type="button" id="dbu-check">_(Check for Updates)_</button>
     </div>
   </div>
 
@@ -92,7 +92,7 @@ if (!in_array($dbuTheme, ['black', 'white', 'azure', 'gray'], true)) $dbuTheme =
     <div class="dbu-actions-buttons">
       <a id="dbu-stoptrack" class="dbu-link dbu-hidden">_(Stop tracking)_</a>
       <a id="dbu-clear" class="dbu-link dbu-hidden">_(Clear selection)_</a>
-      <input type="button" id="dbu-update" value="_(Update Selected)_" disabled>
+      <button type="button" id="dbu-update" disabled>_(Update Selected)_</button>
     </div>
   </div>
 </div>
@@ -137,6 +137,7 @@ var dbuText = {
   runningState: "_(Running)_",
   idle: "_(Idle)_",
   checking: "_(Checking)_",
+  checkStock: "_(started from the Containers tab)_",
   startedElsewhere: "_(started from another tab or page)_",
   doneCount: "_(done)_",
   selected: "_(selected)_",

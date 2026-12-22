@@ -21,9 +21,12 @@ var dbu = {
   checkedAt: 0,          // unix time of the last stock update check, 0 = never
   serverNow: 0,          // server clock when the list was loaded
   loadedAt: 0,           // browser clock when the list was loaded
+  loadSeq: 0,            // last list request issued
+  appliedSeq: 0,         // last list response applied
+  loadIssuedAt: 0,       // browser clock when the last list request went out
   busy: false,           // the stock updater is running (ours or someone else's)
   busyTimer: null,
-  checking: false,       // "Check for Updates" in flight
+  checking: false,       // update check in flight: true (ours) or 'stock' (Containers tab)
   starting: false,       // run confirmed, pre-flight checks still in flight
   run: null,             // our run: {names, before, status, timer, inFlight, fails, lost}
   result: null,          // last finished run: {status, updated, failed}
@@ -59,22 +62,48 @@ var dbu = {
   },
 
   load: function(cb) {
+    var seq = ++dbu.loadSeq;
+    dbu.loadIssuedAt = Date.now();
     dbu.fetchList(function(data) {
       if (!data) {
-        $('#dbu-list').html('<tr><td colspan="7" class="dbu-loading dbu-error"><i class="fa fa-exclamation-triangle"></i> ' + dbu.esc(dbuText.error) + '</td></tr>');
+        // Only the latest request reports a failure: an older one failing says
+        // nothing about the list a newer one may already have brought.
+        if (seq === dbu.loadSeq) {
+          $('#dbu-list').html('<tr><td colspan="7" class="dbu-loading dbu-error"><i class="fa fa-exclamation-triangle"></i> ' + dbu.esc(dbuText.error) + '</td></tr>');
+        }
         if (cb) cb(false);
         return;
       }
-      dbu.containers = data.containers;
-      dbu.byName = {};
-      dbu.containers.forEach(function(ct) { dbu.byName[ct.name] = ct; });
-      dbu.checkedAt = data.checked_at || 0;
-      dbu.serverNow = data.now || Math.floor(Date.now() / 1000);
-      dbu.loadedAt = Date.now();
-      dbu.prune();
-      dbu.render();
+      // Several loads can be in flight (busy watch, check, stock tab) and
+      // answers can arrive out of order: an older one never replaces newer data.
+      if (seq > dbu.appliedSeq) {
+        dbu.appliedSeq = seq;
+        dbu.containers = data.containers;
+        dbu.byName = {};
+        dbu.containers.forEach(function(ct) { dbu.byName[ct.name] = ct; });
+        dbu.checkedAt = data.checked_at || 0;
+        dbu.serverNow = data.now || Math.floor(Date.now() / 1000);
+        dbu.loadedAt = Date.now();
+        dbu.prune();
+        dbu.render();
+      }
       if (cb) cb(true);
     });
+  },
+
+  // Refresh after the stock Containers tab reloaded its list (a container was
+  // started, stopped, removed ...). Skipped while a run is followed, and when
+  // this page asked for its list a moment ago: after a check or a run it
+  // reloads the stock list itself.
+  loadSoon: function() {
+    if (dbu.run || Date.now() - dbu.loadIssuedAt < 2000) return;
+    dbu.load();
+  },
+
+  // Nothing new may start while an update runs (ours or the stock one), while
+  // a run is being started, or while an update check runs.
+  locked: function() {
+    return !!dbu.run || dbu.starting || dbu.busy || !!dbu.checking;
   },
 
   // A container can be picked when the stock updater can handle it, and either
@@ -267,7 +296,7 @@ var dbu = {
       if (dbu.run.lost) dbu.card('updater', dbuText.lost, 'warn', dbuText.retrying + ' · ' + progress);
       else dbu.card('updater', dbuText.runningState, 'info', progress);
     } else if (dbu.checking) {
-      dbu.card('updater', dbuText.checking, 'info', '');
+      dbu.card('updater', dbuText.checking, 'info', dbu.checking === 'stock' ? dbuText.checkStock : '');
     } else if (dbu.busy) {
       dbu.card('updater', dbuText.runningState, 'info', dbuText.startedElsewhere);
     } else {
@@ -292,13 +321,13 @@ var dbu = {
     var names = dbu.selectedNames();
     var pickable = rows.filter(dbu.selectable).length;
     var onShown = rows.filter(function(ct) { return dbu.selected[ct.name] && dbu.selectable(ct); }).length;
-    var locked = !!dbu.run || dbu.busy || dbu.checking;
+    var locked = dbu.locked();
     var lost = !!(dbu.run && dbu.run.lost);
     $('#dbu-summary').toggleClass('dbu-lost', lost)
       .text(lost ? dbuText.lostSummary : (names.length ? names.length + ' ' + dbuText.selected : dbuText.summaryNone));
     $('#dbu-stoptrack').toggleClass('dbu-hidden', !lost);
     $('#dbu-clear').toggleClass('dbu-hidden', !names.length || !!dbu.run);
-    $('#dbu-update').val(dbuText.updateSelected + (names.length ? ' (' + names.length + ')' : '')).prop('disabled', !names.length || locked);
+    $('#dbu-update').text(dbuText.updateSelected + (names.length ? ' (' + names.length + ')' : '')).prop('disabled', !names.length || locked);
     $('#dbu-check').prop('disabled', locked);
     $('#dbu-checkall').prop('checked', pickable > 0 && onShown == pickable).prop('disabled', !pickable || !!dbu.run);
     $('#dbu').toggleClass('dbu-locked', !!dbu.run);
@@ -355,7 +384,7 @@ var dbu = {
   },
 
   checkForUpdates: function() {
-    if (dbu.run || dbu.checking) return;
+    if (dbu.locked()) return;
     dbu.checking = true;
     dbu.render();
     // Same endpoint as the stock "Check for Updates" button; it takes no parameters.
@@ -368,7 +397,7 @@ var dbu = {
 
   update: function() {
     var names = dbu.selectedNames();
-    if (!names.length || dbu.run || dbu.starting) return;
+    if (!names.length || dbu.locked()) return;
     var items = names.map(function(n) {
       return '<li data-name="' + dbu.esc(n) + '">' +
         '<i class="fa fa-bars dbu-grip"></i>' +
@@ -591,6 +620,26 @@ $(function() {
   $('#dbu-check').on('click', dbu.checkForUpdates);
   $('#dbu-update').on('click', dbu.update);
   $('#dbu-stoptrack').on('click', dbu.stopTracking);
+
+  // The stock Containers tab shares this document. These hooks follow what it
+  // does: its update check locks this page and refreshes it when done, its
+  // list reloads refresh this list, and an update it starts is picked up at
+  // once instead of at the next busy poll.
+  var stockCheck = /\/dynamix\.docker\.manager\/include\/DockerUpdate\.php/;
+  var stockList  = /\/dynamix\.docker\.manager\/include\/DockerContainers\.php/;
+  var stockStart = /\/include\/(StartCommand|TaskCommand)\.php/;
+  $(document).ajaxSend(function(e, xhr, o) {
+    if (stockCheck.test(o.url) && !dbu.checking) { dbu.checking = 'stock'; dbu.render(); }
+  }).ajaxComplete(function(e, xhr, o) {
+    if (stockCheck.test(o.url) && dbu.checking === 'stock') {
+      dbu.checking = false;
+      dbu.load();
+    } else if (stockList.test(o.url)) {
+      dbu.loadSoon();
+    } else if (stockStart.test(o.url) && !dbu.run && /(^|&)cmd=update_container/.test(o.data || '') && !/(^|&)pid=/.test(o.data || '')) {
+      setTimeout(dbu.watchBusy, 1000);
+    }
+  });
 
   // Arrows inside the confirmation dialog (it lives outside #dbu).
   $(document).on('click', '.dbu-confirm .dbu-mv', function(e) {
