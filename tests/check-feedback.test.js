@@ -48,7 +48,7 @@ test('successful check reports its outcome, with new updates', async () => {
 
 test('failed check request is reported', async () => {
   const h = await create();
-  h.server.injectFailures('CheckUpdates.php', 1);
+  h.server.injectFailures('POST CheckUpdates.php', 1);
   h.click('#dbu-check');
   await h.tick(6000);
   ok(/check failed/i.test(h.text('#dbu-notice')), 'failure notice: ' + h.text('#dbu-notice'));

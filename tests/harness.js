@@ -7,10 +7,10 @@
 // DockerContainers.php and loadlist() of the stock Containers tab (which
 // enables every input[type=button] on the page), openDocker(), and the stock
 // update_container script (pull, stop, remove, recreate, per container, with
-// failures on request). It models the stock behaviour as read from
-// unraid/webgui 7.3, and on request (server.taskQueue) the 7.4 task queue that
-// openDocker goes through there. When that behaviour changes, this file has
-// to follow.
+// failures on request), and the stock scheduled update check. It models the
+// stock behaviour as read from unraid/webgui 7.3, and on request
+// (server.taskQueue) the 7.4 task queue that openDocker goes through there.
+// When that behaviour changes, this file has to follow.
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -48,6 +48,12 @@ class FakeServer {
     this.statusMtime = this.checkedAt;     // mtime of unraid-update-status.json
     this.online = opts.online !== false;
     this.checkMs = opts.checkMs || 4000;
+    this.syncCheck = !!opts.syncCheck;       // CheckUpdates.php without PHP-FPM: answers once the check is done
+    this.gatewayTimeout = opts.gatewayTimeout || 0;  // nginx: a request not answered by then gets a 504
+    this.check = null;                       // check run by CheckUpdates.php: {started_at, before, endsAt, timer}
+    this.checkRecord = null;                 // CheckUpdates.php's record of the last check
+    this.scheduled = null;                   // the stock scheduled check, while it runs: {endsAt}
+    this.checksRun = 0;
     this.latency = opts.latency || 40;
     this.pullMs = opts.pullMs || 4000;
     this.stopMs = opts.stopMs || 500;
@@ -69,10 +75,13 @@ class FakeServer {
     this.procEnded = false;
     this.pluginCheck = null;
   }
+  // urlPart may start with a method: 'POST CheckUpdates.php' fails POSTs only.
   injectFailures(urlPart, n, mode) { this.fail[urlPart] = n; this.failMode[urlPart] = mode || 'http'; }
-  shouldFail(url) {
+  shouldFail(url, type) {
     for (const k of Object.keys(this.fail)) {
-      if (url.indexOf(k) >= 0 && this.fail[k] !== 0) { if (this.fail[k] > 0) this.fail[k]--; return this.failMode[k]; }
+      const m = /^(GET|POST) (.*)$/.exec(k);
+      if (m && m[1] !== type) continue;
+      if (url.indexOf(m ? m[2] : k) >= 0 && this.fail[k] !== 0) { if (this.fail[k] > 0) this.fail[k]--; return this.failMode[k]; }
     }
     return null;
   }
@@ -115,6 +124,7 @@ class FakeServer {
   }
   checkedAtForList() { return this.statusMtime; }
   runCheck() {
+    this.checksRun++;
     // What the stock DockerUpdate.php does to the data.
     if (this.online) {
       this.containers.forEach(c => {
@@ -127,6 +137,50 @@ class FakeServer {
     } else {
       this.containers.forEach(c => { if (c.manager === 'dockerman') c.state = 'unknown'; });
     }
+  }
+  // CheckUpdates.php: the check runs on after the answer, holding the lock,
+  // and leaves a record of how it went.
+  startCheck() {
+    const c = this.check = {started_at: this.h.nowSec(), before: this.statusMtime, endsAt: this.h.clock.now + this.checkMs};
+    this.checkRecord = {state: 'running', source: 'page', started_at: c.started_at};
+    this.armCheck();
+    return c;
+  }
+  armCheck() {
+    const c = this.check;
+    c.timer = this.h.window.setTimeout(() => {
+      if (this.check !== c) return;
+      this.runCheck();
+      this.check = null;
+      this.checkRecord = {state: 'done', source: 'page', started_at: c.started_at, finished_at: this.h.nowSec(),
+        online: this.online, changed: this.statusMtime !== c.before, checked_at: this.statusMtime};
+      if (c.onEnd) c.onEnd();
+    }, Math.max(0, c.endsAt - this.h.clock.now));
+  }
+  // The process running the check is killed: the lock goes with it, the
+  // record still says running.
+  killCheck() { this.check = null; }
+  // The stock scheduled check (cron): changes the data like any check.
+  startScheduled(ms) {
+    this.scheduled = {endsAt: this.h.clock.now + ms};
+    this.armScheduled();
+  }
+  armScheduled() {
+    const s = this.scheduled;
+    this.h.window.setTimeout(() => {
+      if (this.scheduled !== s) return;
+      this.runCheck();
+      this.scheduled = null;
+    }, Math.max(0, s.endsAt - this.h.clock.now));
+  }
+  checkStatus() {
+    let s;
+    if (this.check) s = Object.assign({}, this.checkRecord, {state: 'running', source: 'page'});
+    else if (this.scheduled) s = {state: 'running', source: 'scheduled'};
+    else if (this.checkRecord && this.checkRecord.state === 'running') s = {state: 'failed', source: 'page', started_at: this.checkRecord.started_at};
+    else s = Object.assign({}, this.checkRecord || {state: 'none'});
+    s.now = this.h.nowSec();
+    return s;
   }
   startUpdate(names, onEnd) {
     const self = this;
@@ -173,6 +227,8 @@ class FakeServer {
   rebind(h) {
     this.h = h;
     this.onProcEnd = null;   // the progress window went with the old page
+    if (this.check) { this.check.onEnd = null; this.armCheck(); }
+    if (this.scheduled) this.armScheduled();
     const p = this.proc;
     if (!p) return;
     this.proc = null;
@@ -182,8 +238,15 @@ class FakeServer {
   handle(req, respond) {
     const url = req.url, h = this.h;
     this.requests.push({url, type: req.type, data: req.data, t: h.clock.now, inRun: !!(h.window.dbu && h.window.dbu.run)});
-    const mode = this.shouldFail(url);
+    const mode = this.shouldFail(url, req.type);
     const delay = (ms, fn) => h.window.setTimeout(fn, ms);
+    if (this.gatewayTimeout) {
+      // nginx gives up on the request; whatever PHP does next goes nowhere.
+      const send = respond;
+      let sent = false;
+      respond = (status, body) => { if (!sent) { sent = true; send(status, body); } };
+      delay(this.gatewayTimeout, () => respond(504, 'Gateway Time-out'));
+    }
     if (mode === 'http') return delay(this.latency, () => respond(500, 'Internal Server Error'));
     if (mode === 'login') return delay(this.latency, () => respond(200, '<html><body>Login</body></html>'));
     const u = new URL(url, 'http://tower');
@@ -208,12 +271,14 @@ class FakeServer {
       return delay(this.checkMs, () => { this.runCheck(); respond(200, ''); });
     }
     if (p.endsWith('/docker.batch.update/include/CheckUpdates.php')) {
-      const before = this.statusMtime;
-      return delay(this.checkMs, () => {
-        this.runCheck();
-        const body = {online: this.online, changed: this.statusMtime !== before, checked_at: this.statusMtime};
-        respond(200, JSON.stringify(body));
-      });
+      // GET, and a POST while a check runs: the status. Otherwise a POST
+      // starts a check and answers at once, or without PHP-FPM once it is done.
+      if (req.type === 'POST' && !this.check && !this.scheduled) {
+        const c = this.startCheck();
+        if (this.syncCheck) { c.onEnd = () => respond(200, JSON.stringify(this.checkStatus())); return; }
+      }
+      const body = JSON.stringify(this.checkStatus());
+      return delay(this.latency, () => respond(200, body));
     }
     if (p.endsWith('/docker.batch.update/include/LastCheckNote.php')) {
       // note: a status-file change caused by an update run, not a check

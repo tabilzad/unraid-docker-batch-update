@@ -34,6 +34,9 @@ jobs:
         working-directory: tests
         run: npm ci && npm test
 
+      - name: Update check endpoint test (PHP-FPM)
+        run: docker run --rm -v "$PWD:/repo:ro" php:8.3-fpm-alpine sh /repo/tests/php/check-endpoint.sh
+
       - name: Validate XML
         run: xmllint --noout plugin/*.plg plugins/*.xml ca_profile.xml
 

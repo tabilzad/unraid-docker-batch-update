@@ -33,13 +33,15 @@ var dbu = {
   busyCheckedBefore: null, // "Last check" when an update from elsewhere was seen starting
   busyTimer: null,
   noTaskQueue: false,    // createTask exists but TaskCommand.php does not answer (see checkTasks)
-  checking: false,       // update check in flight: true (ours) or 'stock' (Containers tab)
+  check: null,           // update check run by CheckUpdates.php, started here or anywhere else: {source, before, fails, timer}
+  stockCheck: false,     // the Containers tab's own update check is in flight in this document
   starting: false,       // run confirmed, pre-flight checks still in flight
   run: null,             // our run: {names, before, wasRunning, status, timer, inFlight, fails, lost, checkedBefore, resumed, seenBusy}
   result: null,          // last finished run: {status, updated, stopped, failed, missing}
   notice: null,          // {kind: 'check' | 'load', tone, title, text}
   lastClick: null,       // name of the row clicked last: one end of a shift-click range
   pollMs: 3000,
+  checkPollMs: 2000,     // how often a running update check is asked about
   lostAfter: 3,          // failed polls in a row before the page says it lost contact
   runKey: 'dbu-run',     // localStorage key of the run being followed
   runMaxAge: 6 * 3600 * 1000, // a saved run older than this (ms) is not picked up again
@@ -132,7 +134,14 @@ var dbu = {
   // Nothing new may start while an update runs (ours or the stock one), while
   // a run is being started, or while an update check runs.
   locked: function() {
-    return !!(dbu.run || dbu.starting || dbu.busy || dbu.checking);
+    return !!(dbu.run || dbu.starting || dbu.busy || dbu.checkSource());
+  },
+
+  // Which update check runs, as far as this page knows: 'page' (through
+  // CheckUpdates.php, started on any page), 'scheduled' (the stock scheduled
+  // check), 'stock' (the Containers tab's own, in this document), or false.
+  checkSource: function() {
+    return dbu.check ? dbu.check.source : (dbu.stockCheck ? 'stock' : false);
   },
 
   availableNames: function() {
@@ -299,7 +308,7 @@ var dbu = {
     if (!ct.updatable) {
       return '<span class="dbu-muted">' + dbu.esc((dbuText.reasons || {})[ct.reason] || ct.reason) + '</span>';
     }
-    if (dbu.checking) return dbu.badge(dbuText.checking, 'info', 'fa-refresh fa-spin');
+    if (dbu.checkSource()) return dbu.badge(dbuText.checking, 'info', 'fa-refresh fa-spin');
     var tone = {available: 'warn', current: 'ok', rebuild: 'warn', unknown: 'neutral'}[ct.state] || 'neutral';
     var icon = {available: 'fa-flash', current: 'fa-check', rebuild: 'fa-wrench', unknown: 'fa-question'}[ct.state] || '';
     return dbu.badge(dbuText[ct.state] || ct.state, tone, icon);
@@ -360,8 +369,11 @@ var dbu = {
       var progress = done + ' / ' + dbu.run.names.length + ' ' + dbuText.doneCount;
       if (dbu.run.lost) dbu.card('updater', dbuText.lost, 'warn', dbuText.retrying + ' · ' + progress);
       else dbu.card('updater', dbuText.runningState, 'info', progress);
-    } else if (dbu.checking) {
-      dbu.card('updater', dbuText.checking, 'info', dbu.checking === 'stock' ? dbuText.checkStock : '');
+    } else if (dbu.check && dbu.check.fails >= dbu.lostAfter) {
+      // The check runs on in the server whether or not the page hears from it.
+      dbu.card('updater', dbuText.lost, 'warn', dbuText.retrying);
+    } else if (dbu.checkSource()) {
+      dbu.card('updater', dbuText.checking, 'info', {stock: dbuText.checkStock, scheduled: dbuText.checkScheduled}[dbu.checkSource()] || '');
     } else if (dbu.busy) {
       dbu.card('updater', dbuText.runningState, 'info', dbuText.startedElsewhere);
     } else {
@@ -416,7 +428,7 @@ var dbu = {
     $('#dbu-stoptrack').toggleClass('dbu-hidden', !lost);
     $('#dbu-clear').toggleClass('dbu-hidden', !names.length || !!dbu.run);
     $('#dbu-update').text(dbuText.updateSelected + (names.length ? ' (' + names.length + ')' : '')).prop('disabled', !names.length || locked);
-    $('#dbu-check').prop('disabled', locked).html(dbu.checking ?
+    $('#dbu-check').prop('disabled', locked).html(dbu.checkSource() ?
       '<i class="fa fa-refresh fa-spin"></i> ' + dbu.esc(dbuText.checking) + '&hellip;' : dbu.esc(dbuText.checkButton));
     $('#dbu-checkall').prop('checked', pickable > 0 && onShown == pickable)
       .prop('indeterminate', onShown > 0 && onShown < pickable).prop('disabled', !pickable || !!dbu.run);
@@ -512,6 +524,7 @@ var dbu = {
   // every 5 s while something is running, nothing while our own run polls.
   watchBusy: function() {
     clearTimeout(dbu.busyTimer);
+    dbu.watchCheck();
     dbu.checkBusy(function(busy) {
       if (dbu.run) return;
       if (busy === null) {
@@ -535,26 +548,95 @@ var dbu = {
     });
   },
 
-  // Runs the stock update check through CheckUpdates.php, which also says
-  // whether the check could reach the internet at all, and reports the outcome.
+  // Asks the server about the update check (see include/CheckUpdates.php).
+  // Answers its status, or null when there was no usable answer.
+  checkStatus: function(cb) {
+    $.ajax({url: dbu.base + '/include/CheckUpdates.php', dataType: 'json', cache: false}).done(function(s) {
+      cb(s && typeof s.state == 'string' ? s : null);
+    }).fail(function() { cb(null); });
+  },
+
+  // Starts the stock update check through CheckUpdates.php. The check runs on
+  // in the server after the answer, which only says that it started (or that
+  // one was running already, which is then followed instead), so the page
+  // follows it to its end before it reports the outcome.
   checkForUpdates: function() {
     if (dbu.locked()) return;
-    var before = dbu.availableNames();
-    dbu.checking = true;
+    var c = dbu.check = {source: 'page', before: dbu.availableNames(), fails: 0, timer: null};
     dbu.notice = null;
     dbu.render();
-    $.post(dbu.base + '/include/CheckUpdates.php', {}, null, 'json').done(function(res) {
-      dbu.checking = false;
-      dbu.load(function(ok) { if (ok) dbu.checkOutcome(res || {}, before); });
+    $.post(dbu.base + '/include/CheckUpdates.php', {}, null, 'json').done(function(s) {
+      if (dbu.check !== c) return;
+      if (s && s.state == 'running') dbu.followCheck(s);
+      // A server without PHP-FPM answers once the check is done.
+      else if (s && s.state == 'done') dbu.endCheck(s);
+      else dbu.endCheck({state: 'failed'}, dbuText.checkFailed);
     }).fail(function() {
-      dbu.checking = false;
-      dbu.notice = {kind: 'check', tone: 'bad', title: dbuText.checkFailedTitle, text: dbuText.checkFailed};
-      dbu.load();
-    }).always(function() {
-      if (typeof loadlist === 'function') loadlist();
+      if (dbu.check === c) dbu.endCheck({state: 'failed'}, dbuText.checkFailed);
     });
   },
 
+  // Follows the check the server says is running, until it has ended. One this
+  // page did not start (from another page, from this one before a reload, or
+  // the scheduled check) is followed too: it locks the page all the same.
+  followCheck: function(s) {
+    var c = dbu.check || (dbu.check = {before: null, fails: 0, timer: null});
+    var source = s.source == 'scheduled' ? 'scheduled' : 'page';
+    // The rows are only redrawn when what they show changes, not on every poll.
+    if (c.source !== source) { c.source = source; dbu.render(); } else dbu.renderCards();
+    clearTimeout(c.timer);
+    c.timer = setTimeout(dbu.pollCheck, dbu.checkPollMs);
+  },
+
+  pollCheck: function() {
+    var c = dbu.check;
+    if (!c) return;
+    dbu.checkStatus(function(s) {
+      if (dbu.check !== c) return;
+      if (!s) {
+        // The check carries on regardless; ask again, less often. After a few
+        // in a row the Updater card says that contact is lost.
+        c.fails++;
+        dbu.renderCards();
+        c.timer = setTimeout(dbu.pollCheck, Math.min(dbu.checkPollMs * (c.fails + 1), 15000));
+        return;
+      }
+      c.fails = 0;
+      if (s.state == 'running') dbu.followCheck(s);
+      else dbu.endCheck(s);
+    });
+  },
+
+  // The check has ended: reload this list and the Containers tab's, and say
+  // how it went. The scheduled check leaves no outcome to report, and a check
+  // that left no record (the server restarted) did not finish.
+  endCheck: function(s, failText) {
+    var c = dbu.check;
+    if (!c) return;
+    clearTimeout(c.timer);
+    dbu.check = null;
+    if (c.source == 'page' && s.state != 'done') {
+      dbu.notice = {kind: 'check', tone: 'bad', title: dbuText.checkFailedTitle, text: failText || dbuText.checkDied};
+      dbu.load();
+    } else if (c.source == 'page') {
+      dbu.load(function(ok) { if (ok) dbu.checkOutcome(s, c.before); });
+    } else {
+      dbu.load();
+    }
+    if (typeof loadlist === 'function') loadlist();
+  },
+
+  // A check running without this page having started it shows here as well.
+  // Asked along with the busy watch, so also as soon as the page opens.
+  watchCheck: function() {
+    if (dbu.check || dbu.run) return;
+    dbu.checkStatus(function(s) {
+      if (s && s.state == 'running' && !dbu.check && !dbu.run) dbu.followCheck(s);
+    });
+  },
+
+  // before: the names that had an update before the check, or null when the
+  // page did not see the check start.
   checkOutcome: function(res, before) {
     var updatable = dbu.containers.filter(function(ct) { return ct.updatable; }).length;
     if (res.online === false) {
@@ -563,7 +645,7 @@ var dbu = {
       dbu.notice = {kind: 'check', tone: 'warn', title: dbuText.checkNoopTitle, text: dbuText.checkNoop};
     } else {
       var avail = dbu.availableNames(), unknown = dbu.unknownCount();
-      var fresh = avail.filter(function(n) { return before.indexOf(n) < 0; }).length;
+      var fresh = before ? avail.filter(function(n) { return before.indexOf(n) < 0; }).length : 0;
       var parts = [dbuText.updatesAvailable + ': ' + avail.length];
       if (fresh) parts.push(dbuText.newSinceCheck + ': ' + fresh);
       if (unknown) parts.push(dbuText.unknown + ': ' + unknown);
@@ -626,8 +708,23 @@ var dbu = {
       done();
       swal({title: dbuText.progressTitle, text: dbuText.startFailed, type: 'error'});
     };
-    // Refuse to start while the stock updater is already busy (Update All,
-    // single update, ...), and when the server cannot say whether it is.
+    // Refuse to start while an update check runs (from any page), while the
+    // stock updater is already busy (Update All, single update, ...), and when
+    // the server cannot say whether either is the case.
+    dbu.checkStatus(function(s) {
+      if (!s) return abort();
+      if (s.state == 'running') {
+        done();
+        swal({title: dbuText.progressTitle, text: dbuText.checkRunning, type: 'error'});
+        dbu.followCheck(s);
+        return;
+      }
+      dbu.startIdle(order, done, abort);
+    });
+  },
+
+  // start(), once no update check runs.
+  startIdle: function(order, done, abort) {
     dbu.checkBusy(function(busy) {
       if (busy === null) return abort();
       if (busy) {
@@ -913,10 +1010,10 @@ $(function() {
   var stockList  = /\/dynamix\.docker\.manager\/include\/DockerContainers\.php/;
   var stockStart = /\/include\/(StartCommand|TaskCommand)\.php/;
   $(document).ajaxSend(function(e, xhr, o) {
-    if (stockCheck.test(o.url) && !dbu.checking) { dbu.checking = 'stock'; dbu.render(); }
+    if (stockCheck.test(o.url) && !dbu.stockCheck) { dbu.stockCheck = true; dbu.render(); }
   }).ajaxComplete(function(e, xhr, o) {
-    if (stockCheck.test(o.url) && dbu.checking === 'stock') {
-      dbu.checking = false;
+    if (stockCheck.test(o.url) && dbu.stockCheck) {
+      dbu.stockCheck = false;
       // During a run the full list waits for the run's end (see ContainerList.php).
       if (dbu.run) dbu.render(); else dbu.load();
     } else if (stockList.test(o.url)) {
