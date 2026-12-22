@@ -2,8 +2,8 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "docker.batch.update">
 <!ENTITY author    "tabilzad">
-<!ENTITY version   "2026.12.22">
-<!ENTITY md5       "9896267a7d41f2913a4ad4c3f4b3aa86">
+<!ENTITY version   "2026.12.22a">
+<!ENTITY md5       "4d025766a6f0d6c5bebe35b6c4d44d8a">
 <!ENTITY launch    "Docker">
 <!ENTITY repo      "tabilzad/unraid-docker-batch-update">
 <!ENTITY branch    "main">
@@ -24,6 +24,11 @@
         min="7.0.0">
 
 <CHANGES>
+###2026.12.22a
+- Check for Updates runs on the server and carries on if you reload or leave the page. Every open Batch Update tab shows it as running until it ends, the scheduled update check included, and no update run can start meanwhile
+- A long check no longer ends in "The update check failed" while the server is still checking
+- While a check runs, a banner says how long it has taken so far and what to expect; its result then shows in the same place
+- The page no longer keeps showing "Checking" when the container list could not be reloaded after a check
 ###2026.12.22
 - Check for Updates says what it found: how many updates are available and how many are new, or that the check could not reach the internet, or that it failed. Containers whose status is unknown no longer count as up to date
 - "Last check" stays at the last real update check; an update run no longer resets it to "just now"
