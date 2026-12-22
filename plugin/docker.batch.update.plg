@@ -2,8 +2,8 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name      "docker.batch.update">
 <!ENTITY author    "tabilzad">
-<!ENTITY version   "2026.11.03">
-<!ENTITY md5       "9df3000496748db401b00a08bf467b62">
+<!ENTITY version   "2026.12.22">
+<!ENTITY md5       "9896267a7d41f2913a4ad4c3f4b3aa86">
 <!ENTITY launch    "Docker">
 <!ENTITY repo      "tabilzad/unraid-docker-batch-update">
 <!ENTITY branch    "main">
@@ -24,6 +24,17 @@
         min="7.0.0">
 
 <CHANGES>
+###2026.12.22
+- Check for Updates says what it found: how many updates are available and how many are new, or that the check could not reach the internet, or that it failed. Containers whose status is unknown no longer count as up to date
+- "Last check" stays at the last real update check; an update run no longer resets it to "just now"
+- An update run survives a short loss of contact with the server instead of ending early and reporting containers as not updated. After a longer one the page says so and offers "Stop tracking"
+- The outcome tells apart containers that were updated, updated but not running again, not updated, and removed but not recreated
+- Reloading the page, or coming back to it within six hours in the same browser, picks a running update up again and shows its outcome
+- No longer polls the full container list during a run, which could bring back a stale "update available" status
+- Stays in step with the Containers tab: its update checks, updates and list reloads show here, and it no longer re-enables this page's buttons
+- Unraid 7.4: an update waiting in the task queue counts as running
+- Picks stay when switching views; the confirmation step marks forced updates and says how many running containers will be restarted
+- Keyboard and screen reader support
 ###2026.11.03
 - Fix: the Batch Update tab was missing after updating to 2026.11.02. That package was built from a Windows checkout and its files had CRLF line endings, which the webGUI page loader does not accept. No other change.
 ###2026.11.02
