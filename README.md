@@ -99,7 +99,7 @@ Rules:
 - Only when changing the Community Applications listing text (`plugins/docker.batch.update.xml` or `ca_profile.xml`): push, then run **Validate** and **Scan** again at https://ca.unraid.net/submit. Routine releases don't touch these files.
 - Optional: tag releases (`git tag 2026.10.20 && git push --tags`) for a browsable history.
 
-CI (`.github/workflows/validate.yml`) checks that the PHP/JS/XML are valid, and that the package the `.plg` points at exists, has a matching MD5, contains exactly what is in `src/`, and has a `<CHANGES>` entry.
+CI (`.github/workflows/validate.yml`) checks that the PHP/JS/XML are valid, that `build.sh` builds `src/` into a package, and that the package the `.plg` points at exists, has a matching MD5, LF line endings and a `<CHANGES>` entry. When the `.plg` changes (a release), that package must contain exactly what is in `src/`; between releases CI only notes that `src/` is ahead of it.
 
 ## License
 
