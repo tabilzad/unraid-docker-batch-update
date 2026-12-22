@@ -58,6 +58,7 @@ if (!in_array($dbuTheme, ['black', 'white', 'azure', 'gray'], true)) $dbuTheme =
     </div>
   </div>
 
+  <div id="dbu-notice" class="dbu-result dbu-hidden" role="status"></div>
   <div id="dbu-result" class="dbu-result dbu-hidden"></div>
 
   <div class="dbu-filters">
@@ -137,6 +138,23 @@ var dbuText = {
   runningState: "_(Running)_",
   idle: "_(Idle)_",
   checking: "_(Checking)_",
+  checkButton: "_(Check for Updates)_",
+  notCheckedLower: "_(not checked)_",
+  neverTitle: "_(No update check has run yet)_",
+  neverMsg: "_(Run Check for Updates to see which containers have an update)_.",
+  unknownTitle: "_(Update status unknown)_",
+  unknownMsg: "_(The last check could not read the registry of these containers: there was no internet access at the time, the registry is private, or the image was built locally. Run Check for Updates again, or switch to All to see them)_.",
+  updatesAvailable: "_(Updates available)_",
+  newSinceCheck: "_(New since the last check)_",
+  checkDoneTitle: "_(Update check finished)_",
+  checkOfflineTitle: "_(The update check could not reach the internet)_",
+  checkOffline: "_(No registry was asked, so the update status of every container is now unknown. Check the network and DNS settings of the server, then run the check again)_.",
+  checkNoopTitle: "_(The update check did not refresh any update status)_",
+  checkNoop: "_(Look in the system log for errors, then run the check again)_.",
+  checkFailedTitle: "_(The update check failed)_",
+  checkFailed: "_(The server did not answer. Run the check again)_.",
+  refreshFailedTitle: "_(Could not refresh the container list)_",
+  refreshFailed: "_(The list below is the one loaded before and may be out of date)_.",
   checkStock: "_(started from the Containers tab)_",
   startedElsewhere: "_(started from another tab or page)_",
   doneCount: "_(done)_",

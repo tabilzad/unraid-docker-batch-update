@@ -13,6 +13,8 @@
 var dbu = {
   base: '/plugins/docker.batch.update',
   containers: [],
+  loaded: false,         // a container list has arrived
+  loadFailed: false,     // ... and the first attempt failed
   byName: {},
   selected: {},
   view: 'available',     // 'available' | 'all' | 'running'
@@ -30,6 +32,7 @@ var dbu = {
   starting: false,       // run confirmed, pre-flight checks still in flight
   run: null,             // our run: {names, before, status, timer, inFlight, fails, lost}
   result: null,          // last finished run: {status, updated, failed}
+  notice: null,          // {kind: 'check' | 'load', tone, title, text}
   lastClick: null,       // index into visible() for shift-click ranges
   pollMs: 3000,
   lostAfter: 3,          // failed polls in a row before the page says it lost contact
@@ -69,7 +72,14 @@ var dbu = {
         // Only the latest request reports a failure: an older one failing says
         // nothing about the list a newer one may already have brought.
         if (seq === dbu.loadSeq) {
-          $('#dbu-list').html('<tr><td colspan="7" class="dbu-loading dbu-error"><i class="fa fa-exclamation-triangle"></i> ' + dbu.esc(dbuText.error) + '</td></tr>');
+          if (dbu.loaded) {
+            // Keep the list on screen and say that it may be out of date.
+            dbu.notice = {kind: 'load', tone: 'bad', title: dbuText.refreshFailedTitle, text: dbuText.refreshFailed};
+            dbu.renderNotice();
+          } else {
+            dbu.loadFailed = true;
+            dbu.render();
+          }
         }
         if (cb) cb(false);
         return;
@@ -78,12 +88,15 @@ var dbu = {
       // answers can arrive out of order: an older one never replaces newer data.
       if (seq > dbu.appliedSeq) {
         dbu.appliedSeq = seq;
+        dbu.loaded = true;
+        dbu.loadFailed = false;
         dbu.containers = data.containers;
         dbu.byName = {};
         dbu.containers.forEach(function(ct) { dbu.byName[ct.name] = ct; });
         dbu.checkedAt = data.checked_at || 0;
         dbu.serverNow = data.now || Math.floor(Date.now() / 1000);
         dbu.loadedAt = Date.now();
+        if (dbu.notice && dbu.notice.kind == 'load') dbu.notice = null;
         dbu.prune();
         dbu.render();
       }
@@ -104,6 +117,18 @@ var dbu = {
   // a run is being started, or while an update check runs.
   locked: function() {
     return !!dbu.run || dbu.starting || dbu.busy || !!dbu.checking;
+  },
+
+  availableNames: function() {
+    return dbu.containers.filter(function(ct) { return ct.state == 'available'; })
+      .map(function(ct) { return ct.name; });
+  },
+
+  // Containers the stock updater can handle whose update status is unknown:
+  // never checked, the last check had no internet access, a private
+  // registry, or a locally built image. None of them is "up to date".
+  unknownCount: function() {
+    return dbu.containers.filter(function(ct) { return ct.updatable && ct.state == 'unknown'; }).length;
   },
 
   // A container can be picked when the stock updater can handle it, and either
@@ -181,6 +206,19 @@ var dbu = {
   /* ------------------------------------------------------------ rendering */
 
   render: function() {
+    // Until a list has arrived there is only the loading (or error) row, and
+    // it has to survive the renders a busy check or a click can trigger.
+    if (!dbu.loaded) {
+      $('#dbu-list').html('<tr><td colspan="7" class="dbu-loading' + (dbu.loadFailed ?
+        ' dbu-error"><i class="fa fa-exclamation-triangle"></i> ' + dbu.esc(dbuText.error) :
+        '"><i class="fa fa-spinner fa-spin"></i> ' + dbu.esc(dbuText.loading) + '...') + '</td></tr>');
+      $('#dbu-tablewrap').removeClass('dbu-hidden');
+      $('#dbu-empty').addClass('dbu-hidden');
+      dbu.renderNotice();
+      dbu.renderCards();
+      dbu.renderActions([]);
+      return;
+    }
     var rows = dbu.visible(), html = [], n = 0;
     rows.forEach(function(ct) {
       var sel = dbu.selectable(ct);
@@ -202,6 +240,7 @@ var dbu = {
     $('#dbu-list').html(html.join(''));
     $('#dbu-tablewrap').toggleClass('dbu-hidden', !rows.length);
     dbu.renderEmpty(rows);
+    dbu.renderNotice();
     dbu.renderCards();
     dbu.renderChips();
     dbu.renderActions(rows);
@@ -231,6 +270,7 @@ var dbu = {
     if (!ct.updatable) {
       return '<span class="dbu-muted">' + dbu.esc((dbuText.reasons || {})[ct.reason] || ct.reason) + '</span>';
     }
+    if (dbu.checking) return dbu.badge(dbuText.checking, 'info', 'fa-refresh fa-spin');
     var tone = {available: 'warn', current: 'ok', rebuild: 'warn', unknown: 'neutral'}[ct.state] || 'neutral';
     var icon = {available: 'fa-flash', current: 'fa-check', rebuild: 'fa-wrench', unknown: 'fa-question'}[ct.state] || '';
     return dbu.badge(dbuText[ct.state] || ct.state, tone, icon);
@@ -253,6 +293,12 @@ var dbu = {
       action = '<a class="dbu-link" id="dbu-clearfilter">' + dbu.esc(dbuText.clearFilter) + '</a>';
     } else if (dbu.view == 'running') {
       icon = 'fa-power-off'; title = dbuText.noRunning;
+    } else if (!dbu.checkedAt) {
+      icon = 'fa-question-circle'; title = dbuText.neverTitle; msg = dbuText.neverMsg;
+    } else if (dbu.unknownCount()) {
+      // Nothing has an update as far as is known, but not everything is known.
+      icon = 'fa-question-circle'; title = dbuText.unknownTitle;
+      msg = dbuText.unknown + ': ' + dbu.unknownCount() + '. ' + dbuText.unknownMsg;
     } else {
       icon = 'fa-check-circle'; title = dbuText.none; msg = dbuText.noneHint;
     }
@@ -271,24 +317,8 @@ var dbu = {
   },
 
   renderCards: function() {
-    var total = dbu.containers.length;
-    var avail = dbu.containers.filter(function(ct) { return ct.state == 'available'; }).length;
-    var names = dbu.selectedNames();
-    var hidden = names.filter(function(n) { return !dbu.matches(dbu.byName[n]); }).length;
-
-    dbu.card('available', avail, avail ? 'warn' : 'ok', total + ' ' + dbuText.inTotal);
-    dbu.card('selected', names.length, names.length ? 'info' : 'neutral',
-      hidden ? hidden + ' ' + dbuText.hidden : (names.length ? dbuText.inOrder : dbuText.pickHint));
-
-    if (dbu.checkedAt) {
-      // Age from the server clock plus the time the page has been open.
-      var age = (dbu.serverNow + Math.round((Date.now() - dbu.loadedAt) / 1000)) - dbu.checkedAt;
-      var stale = age > 86400;
-      dbu.card('checked', dbu.relTime(Math.max(0, age)), stale ? 'warn' : 'ok',
-        (stale ? dbuText.stale + ' · ' : '') + new Date(dbu.checkedAt * 1000).toLocaleString());
-    } else {
-      dbu.card('checked', dbuText.never, 'warn', dbuText.runCheck);
-    }
+    // The data cards keep their placeholders until a list has arrived.
+    if (dbu.loaded) dbu.renderDataCards();
 
     if (dbu.run) {
       var done = dbu.run.names.filter(function(n) { return dbu.run.status[n] == 'done'; }).length;
@@ -301,6 +331,29 @@ var dbu = {
       dbu.card('updater', dbuText.runningState, 'info', dbuText.startedElsewhere);
     } else {
       dbu.card('updater', dbuText.idle, 'ok', '');
+    }
+  },
+
+  renderDataCards: function() {
+    var total = dbu.containers.length;
+    var avail = dbu.containers.filter(function(ct) { return ct.state == 'available'; }).length;
+    var names = dbu.selectedNames();
+    var hidden = names.filter(function(n) { return !dbu.matches(dbu.byName[n]); }).length;
+
+    var unknown = dbu.unknownCount();
+    dbu.card('available', avail, avail ? 'warn' : (unknown || !dbu.checkedAt ? 'neutral' : 'ok'),
+      total + ' ' + dbuText.inTotal + (unknown ? ' · ' + unknown + ' ' + dbuText.notCheckedLower : ''));
+    dbu.card('selected', names.length, names.length ? 'info' : 'neutral',
+      hidden ? hidden + ' ' + dbuText.hidden : (names.length ? dbuText.inOrder : dbuText.pickHint));
+
+    if (dbu.checkedAt) {
+      // Age from the server clock plus the time the page has been open.
+      var age = (dbu.serverNow + Math.round((Date.now() - dbu.loadedAt) / 1000)) - dbu.checkedAt;
+      var stale = age > 86400;
+      dbu.card('checked', dbu.relTime(Math.max(0, age)), stale ? 'warn' : 'ok',
+        (stale ? dbuText.stale + ' · ' : '') + new Date(dbu.checkedAt * 1000).toLocaleString());
+    } else {
+      dbu.card('checked', dbuText.never, 'warn', dbuText.runCheck);
     }
   },
 
@@ -328,9 +381,24 @@ var dbu = {
     $('#dbu-stoptrack').toggleClass('dbu-hidden', !lost);
     $('#dbu-clear').toggleClass('dbu-hidden', !names.length || !!dbu.run);
     $('#dbu-update').text(dbuText.updateSelected + (names.length ? ' (' + names.length + ')' : '')).prop('disabled', !names.length || locked);
-    $('#dbu-check').prop('disabled', locked);
+    $('#dbu-check').prop('disabled', locked).html(dbu.checking ?
+      '<i class="fa fa-refresh fa-spin"></i> ' + dbu.esc(dbuText.checking) + '&hellip;' : dbu.esc(dbuText.checkButton));
     $('#dbu-checkall').prop('checked', pickable > 0 && onShown == pickable).prop('disabled', !pickable || !!dbu.run);
     $('#dbu').toggleClass('dbu-locked', !!dbu.run);
+  },
+
+  // Outcome of the last update check, or a list refresh that failed.
+  renderNotice: function() {
+    var n = dbu.notice, box = $('#dbu-notice');
+    if (!n) { box.addClass('dbu-hidden'); return; }
+    box.attr('data-tone', n.tone).html(
+      '<i class="fa ' + (n.tone == 'ok' ? 'fa-check-circle' : 'fa-exclamation-triangle') + ' dbu-result-icon"></i>' +
+      '<div class="dbu-result-body">' +
+        '<div class="dbu-result-title">' + dbu.esc(n.title) + '</div>' +
+        (n.text ? '<div class="dbu-result-text">' + dbu.esc(n.text) + '</div>' : '') +
+      '</div>' +
+      '<a class="dbu-link dbu-dismiss">' + dbu.esc(dbuText.dismiss) + '</a>'
+    ).removeClass('dbu-hidden');
   },
 
   renderResult: function() {
@@ -383,16 +451,41 @@ var dbu = {
     });
   },
 
+  // Runs the stock update check through CheckUpdates.php, which also says
+  // whether the check could reach the internet at all, and reports the outcome.
   checkForUpdates: function() {
     if (dbu.locked()) return;
+    var before = dbu.availableNames();
     dbu.checking = true;
+    dbu.notice = null;
     dbu.render();
-    // Same endpoint as the stock "Check for Updates" button; it takes no parameters.
-    $.post('/plugins/dynamix.docker.manager/include/DockerUpdate.php', {}).always(function() {
+    $.post(dbu.base + '/include/CheckUpdates.php', {}, null, 'json').done(function(res) {
       dbu.checking = false;
+      dbu.load(function(ok) { if (ok) dbu.checkOutcome(res || {}, before); });
+    }).fail(function() {
+      dbu.checking = false;
+      dbu.notice = {kind: 'check', tone: 'bad', title: dbuText.checkFailedTitle, text: dbuText.checkFailed};
       dbu.load();
+    }).always(function() {
       if (typeof loadlist === 'function') loadlist();
     });
+  },
+
+  checkOutcome: function(res, before) {
+    var updatable = dbu.containers.filter(function(ct) { return ct.updatable; }).length;
+    if (res.online === false) {
+      dbu.notice = {kind: 'check', tone: 'warn', title: dbuText.checkOfflineTitle, text: dbuText.checkOffline};
+    } else if (!res.changed && updatable) {
+      dbu.notice = {kind: 'check', tone: 'warn', title: dbuText.checkNoopTitle, text: dbuText.checkNoop};
+    } else {
+      var avail = dbu.availableNames(), unknown = dbu.unknownCount();
+      var fresh = avail.filter(function(n) { return before.indexOf(n) < 0; }).length;
+      var parts = [dbuText.updatesAvailable + ': ' + avail.length];
+      if (fresh) parts.push(dbuText.newSinceCheck + ': ' + fresh);
+      if (unknown) parts.push(dbuText.unknown + ': ' + unknown);
+      dbu.notice = {kind: 'check', tone: unknown ? 'warn' : 'ok', title: dbuText.checkDoneTitle, text: parts.join(' · ')};
+    }
+    dbu.renderNotice();
   },
 
   update: function() {
@@ -617,6 +710,7 @@ $(function() {
   });
   $('#dbu-empty').on('click', '#dbu-clearfilter', function() { $('#dbu-search').val('').trigger('input'); });
   $('#dbu-result').on('click', '.dbu-dismiss', function() { dbu.result = null; dbu.renderResult(); dbu.render(); });
+  $('#dbu-notice').on('click', '.dbu-dismiss', function() { dbu.notice = null; dbu.renderNotice(); });
   $('#dbu-check').on('click', dbu.checkForUpdates);
   $('#dbu-update').on('click', dbu.update);
   $('#dbu-stoptrack').on('click', dbu.stopTracking);

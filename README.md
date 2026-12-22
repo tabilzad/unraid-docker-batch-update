@@ -10,7 +10,7 @@ Unraid's Docker page has **Update All**, or you can update containers one at a t
 - Views for **updates available**, **all** and **running** containers, plus a filter by name or image
 - Checkboxes with select all, and shift-click to pick a range
 - Shows the current and new image digests
-- **Check for Updates** button, which runs the stock Unraid update check
+- **Check for Updates** button, which runs the stock Unraid update check and says what it found, including when it could not reach the internet
 - The **All** view lets you force-update containers that are already up to date
 - The confirmation step lists the run order; drag a row or use the arrows to change it for that run
 - While the run executes, each row shows queued, updating, updated or not updated, and a summary reports the outcome at the end
@@ -56,7 +56,8 @@ Requires Unraid 7.0 or newer. Tested on 7.3.2.
 plugin/docker.batch.update.plg        plugin installer (pluginURL points here)
 src/usr/local/emhttp/plugins/docker.batch.update/
   DockerBatchUpdate.page              the "Batch Update" tab (Menu="Docker:2")
-  include/ContainerList.php           read-only JSON list of containers + update state
+  include/ContainerList.php           JSON list of containers + update state
+  include/CheckUpdates.php            runs the stock update check and reports whether it reached the internet
   javascript/batch.js                 UI logic
   sheets/batch.css                    styles
   images/docker.batch.update.png      plugin icon

@@ -333,6 +333,11 @@
   color: var(--dbu-muted);
 }
 
+.dbu-result-text {
+  margin-top: 4px;
+  color: var(--dbu-text);
+}
+
 .dbu-result .dbu-link {
   margin-left: auto;
 }
