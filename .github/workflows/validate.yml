@@ -9,6 +9,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # the package check looks at the .plg in the base commit
 
       - name: Install tools
         run: sudo apt-get update && sudo apt-get install -y libxml2-utils php-cli
@@ -32,9 +34,52 @@ jobs:
           actual=$(md5sum "$pkg" | cut -d' ' -f1)
           [ "$actual" = "$md5" ] || { echo "::error::MD5 mismatch: plg=$md5 actual=$actual - run ./build.sh"; exit 1; }
           grep -q "^###$version" "$plg" || { echo "::error::No <CHANGES> entry for $version"; exit 1; }
+          echo "PKG=$pkg" >> "$GITHUB_ENV"
+
+      - name: Package has LF line endings
+        run: |
+          # The webGUI reads .page headers line by line; a CR hides the tab
+          # (2026.11.02 shipped like that).
+          mkdir -p "$RUNNER_TEMP/pkg"
+          tar -xJf "$PKG" -C "$RUNNER_TEMP/pkg"
+          rm -rf "$RUNNER_TEMP/pkg/install"  # makepkg's own files, not from src/
+          bad=$(cd "$RUNNER_TEMP/pkg" && grep -rlI $'\r' . || true)
+          if [ -n "$bad" ]; then
+            echo "::error::$PKG has CR line endings in: $(echo $bad) - rebuild it with ./build.sh"
+            exit 1
+          fi
 
       - name: Package contents match src/
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
         run: |
-          pkg=$(ls archive/docker.batch.update-*-noarch-1.txz | sort | tail -1)
-          diff <(tar -tJf "$pkg" | grep -v '/$' | sed 's|^\./||' | grep -v '^install/' | sort) \
-               <(cd src && find . -type f | sed 's|^\./||' | sort)
+          # A release (any change to the .plg) must ship exactly what is in
+          # src/. Between releases src/ runs ahead of the package; that is
+          # reported, not failed.
+          if diff -r "$RUNNER_TEMP/pkg" src > "$RUNNER_TEMP/pkg.diff"; then
+            echo "$PKG matches src/"
+            exit 0
+          fi
+          base=${PR_BASE:-$PUSH_BEFORE}
+          if ! git cat-file -e "${base:-none}^{commit}" 2>/dev/null; then
+            base=$(git merge-base HEAD origin/main 2>/dev/null || true)  # new branch
+          fi
+          if [ -n "$base" ] && git diff --quiet "$base" HEAD -- plugin/docker.batch.update.plg; then
+            echo "::notice::src/ has changes that $PKG does not have yet; they ship with the next release"
+            diff -rq "$RUNNER_TEMP/pkg" src || true
+            exit 0
+          fi
+          echo "::error::This changes the .plg, but $PKG does not match src/ - run ./build.sh and commit the package with the .plg"
+          head -n 200 "$RUNNER_TEMP/pkg.diff"
+          exit 1
+
+      - name: build.sh builds src/ into a package
+        run: |
+          work="$RUNNER_TEMP/build"
+          git worktree add --detach "$work" HEAD
+          (cd "$work" && ./build.sh 0000.00.00)
+          mkdir -p "$RUNNER_TEMP/built"
+          tar -xJf "$work/archive/docker.batch.update-0000.00.00-noarch-1.txz" -C "$RUNNER_TEMP/built"
+          rm -rf "$RUNNER_TEMP/built/install"
+          diff -r "$RUNNER_TEMP/built" src
