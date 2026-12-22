@@ -214,8 +214,9 @@ var dbu = {
   relTime: function(s) {
     if (s < 60) return dbuText.justNow;
     if (s < 3600) return Math.floor(s / 60) + ' ' + dbuText.minAgo;
-    if (s < 86400) return Math.floor(s / 3600) + ' ' + dbuText.hoursAgo;
-    return Math.floor(s / 86400) + ' ' + dbuText.daysAgo;
+    var h = Math.floor(s / 3600), d = Math.floor(s / 86400);
+    if (s < 86400) return h + ' ' + (h == 1 ? dbuText.hourAgo : dbuText.hoursAgo);
+    return d + ' ' + (d == 1 ? dbuText.dayAgo : dbuText.daysAgo);
   },
 
   /* ------------------------------------------------------------ rendering */
@@ -234,6 +235,9 @@ var dbu = {
       dbu.renderActions([]);
       return;
     }
+    // The rows are rebuilt from scratch: a row checkbox that had the focus
+    // gets it back, so keyboard users keep their place.
+    var focused = $(document.activeElement).filter('#dbu-list input.dbu-sel').closest('tr').attr('data-name');
     var rows = dbu.visible(), html = [], n = 0;
     rows.forEach(function(ct) {
       var sel = dbu.selectable(ct);
@@ -241,7 +245,7 @@ var dbu = {
       n++;
       html.push(
         '<tr class="dbu-row' + (sel ? '' : ' dbu-disabled') + (on ? ' dbu-on' : '') + '" data-name="' + dbu.esc(ct.name) + '">' +
-        '<td class="dbu-check"><input type="checkbox" class="dbu-sel"' + (on ? ' checked' : '') + (sel && !dbu.run ? '' : ' disabled') + '></td>' +
+        '<td class="dbu-check"><input type="checkbox" class="dbu-sel" aria-label="' + dbu.esc(ct.name) + '"' + (on ? ' checked' : '') + (sel && !dbu.run ? '' : ' disabled') + '></td>' +
         '<td class="dbu-order">' + n + '</td>' +
         '<td class="dbu-name">' + dbu.iconHtml(ct) + '<span class="dbu-name-text">' + dbu.esc(ct.name) + '</span>' +
           (ct.autostart ? '<i class="fa fa-play-circle-o dbu-auto" title="' + dbu.esc(dbuText.autostart) + '"></i>' : '') + '</td>' +
@@ -253,6 +257,9 @@ var dbu = {
       );
     });
     $('#dbu-list').html(html.join(''));
+    if (focused !== undefined) {
+      $('#dbu-list tr.dbu-row').filter(function() { return $(this).attr('data-name') === focused; }).find('input.dbu-sel').trigger('focus');
+    }
     $('#dbu-tablewrap').toggleClass('dbu-hidden', !rows.length);
     dbu.renderEmpty(rows);
     dbu.renderNotice();
@@ -309,7 +316,7 @@ var dbu = {
       icon = 'fa-cubes'; title = dbuText.noContainers;
     } else if (dbu.query) {
       icon = 'fa-search'; title = dbuText.noMatch + ' “' + dbu.rawQuery + '”';
-      action = '<a class="dbu-link" id="dbu-clearfilter">' + dbu.esc(dbuText.clearFilter) + '</a>';
+      action = '<a href="#" role="button" class="dbu-link" id="dbu-clearfilter">' + dbu.esc(dbuText.clearFilter) + '</a>';
     } else if (dbu.view == 'running') {
       icon = 'fa-power-off'; title = dbuText.noRunning;
     } else if (!dbu.checkedAt) {
@@ -329,10 +336,14 @@ var dbu = {
     ).removeClass('dbu-hidden');
   },
 
+  // Text is only written when it changed: the Updater card is a live region,
+  // and a screen reader would read every rewrite out again.
   card: function(id, value, tone, sub) {
     var el = $('#dbu-card-' + id).attr('data-tone', tone);
-    el.find('.dbu-card-value').text(String(value));
-    el.find('.dbu-card-sub').text(sub || '');
+    [['.dbu-card-value', String(value)], ['.dbu-card-sub', sub || '']].forEach(function(p) {
+      var t = el.find(p[0]);
+      if (t.text() !== p[1]) t.text(p[1]);
+    });
   },
 
   renderCards: function() {
@@ -402,7 +413,8 @@ var dbu = {
     $('#dbu-update').text(dbuText.updateSelected + (names.length ? ' (' + names.length + ')' : '')).prop('disabled', !names.length || locked);
     $('#dbu-check').prop('disabled', locked).html(dbu.checking ?
       '<i class="fa fa-refresh fa-spin"></i> ' + dbu.esc(dbuText.checking) + '&hellip;' : dbu.esc(dbuText.checkButton));
-    $('#dbu-checkall').prop('checked', pickable > 0 && onShown == pickable).prop('disabled', !pickable || !!dbu.run);
+    $('#dbu-checkall').prop('checked', pickable > 0 && onShown == pickable)
+      .prop('indeterminate', onShown > 0 && onShown < pickable).prop('disabled', !pickable || !!dbu.run);
     $('#dbu').toggleClass('dbu-locked', !!dbu.run);
   },
 
@@ -416,7 +428,7 @@ var dbu = {
         '<div class="dbu-result-title">' + dbu.esc(n.title) + '</div>' +
         (n.text ? '<div class="dbu-result-text">' + dbu.esc(n.text) + '</div>' : '') +
       '</div>' +
-      '<a class="dbu-link dbu-dismiss">' + dbu.esc(dbuText.dismiss) + '</a>'
+      '<a href="#" role="button" class="dbu-link dbu-dismiss">' + dbu.esc(dbuText.dismiss) + '</a>'
     ).removeClass('dbu-hidden');
   },
 
@@ -447,7 +459,7 @@ var dbu = {
         '<div class="dbu-result-list">' + tags + '</div>' +
         hints.map(function(h) { return '<div class="dbu-result-hint">' + dbu.esc(h) + '</div>'; }).join('') +
       '</div>' +
-      '<a class="dbu-link dbu-dismiss">' + dbu.esc(dbuText.dismiss) + '</a>'
+      '<a href="#" role="button" class="dbu-link dbu-dismiss">' + dbu.esc(dbuText.dismiss) + '</a>'
     ).removeClass('dbu-hidden');
   },
 
@@ -570,8 +582,8 @@ var dbu = {
         '<span class="dbu-confirm-name">' + dbu.esc(n) + '</span>' +
         (force ? '<span class="dbu-confirm-flag">' + dbu.esc(dbuText[ct.state]) + '</span>' : '') +
         '<span class="dbu-confirm-mv">' +
-          '<a class="dbu-mv dbu-mv-up" title="' + dbu.esc(dbuText.moveUp) + '"><i class="fa fa-chevron-up"></i></a>' +
-          '<a class="dbu-mv dbu-mv-down" title="' + dbu.esc(dbuText.moveDown) + '"><i class="fa fa-chevron-down"></i></a>' +
+          '<a href="#" role="button" class="dbu-mv dbu-mv-up" title="' + dbu.esc(dbuText.moveUp) + '" aria-label="' + dbu.esc(dbuText.moveUp + ': ' + n) + '"><i class="fa fa-chevron-up"></i></a>' +
+          '<a href="#" role="button" class="dbu-mv dbu-mv-down" title="' + dbu.esc(dbuText.moveDown) + '" aria-label="' + dbu.esc(dbuText.moveDown + ': ' + n) + '"><i class="fa fa-chevron-down"></i></a>' +
         '</span></li>';
     }).join('');
     var notes = [];
@@ -909,13 +921,24 @@ $(function() {
     }
   });
 
-  // Arrows inside the confirmation dialog (it lives outside #dbu).
+  // Arrows inside the confirmation dialog (it lives outside #dbu). The arrow
+  // keeps the focus, so it can be pressed again to move the row further.
   $(document).on('click', '.dbu-confirm .dbu-mv', function(e) {
     e.preventDefault();
     var li = $(this).closest('li');
     if ($(this).hasClass('dbu-mv-up')) { if (li.prev().length) li.insertBefore(li.prev()); }
     else { if (li.next().length) li.insertAfter(li.next()); }
+    $(this).trigger('focus');
   });
+
+  // The page's links act as buttons: href="#" makes them reachable with the
+  // keyboard (Enter clicks them), Space clicks them as it does a button, and
+  // the browser never follows the "#".
+  var links = '#dbu a[role=button], .dbu-confirm a[role=button]';
+  $(document).on('click', links, function(e) { e.preventDefault(); })
+    .on('keydown', links, function(e) {
+      if (e.key === ' ' || e.key === 'Spacebar') { e.preventDefault(); $(this).trigger('click'); }
+    });
 
   try { dbu.view = localStorage.getItem('dbu-view') || 'available'; } catch (e) {}
   if (dbu.view != 'all' && dbu.view != 'running') dbu.view = 'available';

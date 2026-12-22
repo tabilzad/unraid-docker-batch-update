@@ -359,7 +359,8 @@ async function create(opts) {
 }
 
 // Values read from the page belong to the jsdom window's realm, whose Array and
-// Object are not Node's: compare their JSON forms.
+// Object are not Node's: compare their JSON forms. (DOM nodes all come out as
+// {}: compare those with ok(a === b).)
 const plain = v => v === undefined ? v : JSON.parse(JSON.stringify(v));
 const eq = (a, b, msg) => assert.deepStrictEqual(plain(a), plain(b), msg);
 const ok = (v, msg) => assert.ok(v, msg);

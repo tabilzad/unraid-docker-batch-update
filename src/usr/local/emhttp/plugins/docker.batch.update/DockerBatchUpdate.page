@@ -51,7 +51,7 @@ if (!in_array($dbuTheme, ['black', 'white', 'azure', 'gray'], true)) $dbuTheme =
       <div class="dbu-card-value">&ndash;</div>
       <div class="dbu-card-sub"></div>
     </div>
-    <div class="dbu-card" id="dbu-card-updater" data-tone="neutral">
+    <div class="dbu-card" id="dbu-card-updater" data-tone="neutral" aria-live="polite">
       <div class="dbu-card-label">_(Updater)_</div>
       <div class="dbu-card-value">&ndash;</div>
       <div class="dbu-card-sub"></div>
@@ -59,15 +59,15 @@ if (!in_array($dbuTheme, ['black', 'white', 'azure', 'gray'], true)) $dbuTheme =
   </div>
 
   <div id="dbu-notice" class="dbu-result dbu-hidden" role="status"></div>
-  <div id="dbu-result" class="dbu-result dbu-hidden"></div>
+  <div id="dbu-result" class="dbu-result dbu-hidden" role="status"></div>
 
   <div class="dbu-filters">
-    <div class="dbu-chips" role="group">
+    <div class="dbu-chips" role="group" aria-label="_(View)_">
       <button type="button" class="dbu-chip" data-view="available" aria-pressed="false">_(Updates available)_ <span class="dbu-chip-n"></span></button>
       <button type="button" class="dbu-chip" data-view="all" aria-pressed="false">_(All)_ <span class="dbu-chip-n"></span></button>
       <button type="button" class="dbu-chip" data-view="running" aria-pressed="false">_(Running)_ <span class="dbu-chip-n"></span></button>
     </div>
-    <label class="dbu-search"><i class="fa fa-search"></i><input type="search" id="dbu-search" placeholder="_(Filter by name or image)_" autocomplete="off" spellcheck="false"></label>
+    <label class="dbu-search"><i class="fa fa-search"></i><input type="search" id="dbu-search" placeholder="_(Filter by name or image)_" aria-label="_(Filter by name or image)_" autocomplete="off" spellcheck="false"></label>
   </div>
 
   <div class="TableContainer--no-min-width" id="dbu-tablewrap">
@@ -91,8 +91,8 @@ if (!in_array($dbuTheme, ['black', 'white', 'azure', 'gray'], true)) $dbuTheme =
   <div class="dbu-actions">
     <div class="dbu-actions-info" id="dbu-summary"></div>
     <div class="dbu-actions-buttons">
-      <a id="dbu-stoptrack" class="dbu-link dbu-hidden">_(Stop tracking)_</a>
-      <a id="dbu-clear" class="dbu-link dbu-hidden">_(Clear selection)_</a>
+      <a href="#" role="button" id="dbu-stoptrack" class="dbu-link dbu-hidden">_(Stop tracking)_</a>
+      <a href="#" role="button" id="dbu-clear" class="dbu-link dbu-hidden">_(Clear selection)_</a>
       <button type="button" id="dbu-update" disabled>_(Update Selected)_</button>
     </div>
   </div>
@@ -135,7 +135,9 @@ var dbuText = {
   runCheck: "_(Run a check to find updates)_",
   justNow: "_(just now)_",
   minAgo: "_(min ago)_",
+  hourAgo: "_(hour ago)_",
   hoursAgo: "_(hours ago)_",
+  dayAgo: "_(day ago)_",
   daysAgo: "_(days ago)_",
   stale: "_(older than a day)_",
   runningState: "_(Running)_",
