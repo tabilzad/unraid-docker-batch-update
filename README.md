@@ -103,9 +103,9 @@ Rules:
 - **Raise `min=` in the `.plg`** when relying on features of a newer Unraid release, so older servers refuse the update instead of breaking.
 - **Never move or rename `plugin/docker.batch.update.plg`.** Every installed copy and the Community Applications listing point at that exact URL.
 - Only when changing the Community Applications listing text (`plugins/docker.batch.update.xml` or `ca_profile.xml`): push, then run **Validate** and **Scan** again at https://ca.unraid.net/submit. Routine releases don't touch these files.
-- Optional: tag releases (`git tag 2026.10.20 && git push --tags`) for a browsable history.
+- Once a release is on `main` and CI passes, CI tags it and publishes it on the [Releases](https://github.com/tabilzad/unraid-docker-batch-update/releases) page, with its `<CHANGES>` entry as the notes and the package attached. Nothing to do by hand. For a release CI missed, `.github/publish-release.sh <commit>` does the same.
 
-CI (`.github/workflows/validate.yml`) checks that the PHP/JS/XML are valid, that `build.sh` builds `src/` into a package, and that the package the `.plg` points at exists, has a matching MD5, LF line endings and a `<CHANGES>` entry. When the `.plg` changes (a release), that package must contain exactly what is in `src/`; between releases CI only notes that `src/` is ahead of it.
+CI (`.github/workflows/validate.yml`) checks that the PHP/JS/XML are valid, that `build.sh` builds `src/` into a package, and that the package the `.plg` points at exists, has a matching MD5, LF line endings and a `<CHANGES>` entry. When the `.plg` changes (a release), that package must contain exactly what is in `src/`; between releases CI only notes that `src/` is ahead of it. After a push to `main` passes, CI publishes a new `.plg` version as a GitHub release.
 
 ## License
 
